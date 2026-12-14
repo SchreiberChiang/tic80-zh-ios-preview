@@ -67,6 +67,15 @@ if(BUILD_WITH_LUA OR BUILD_WITH_MOON OR BUILD_WITH_YUE OR BUILD_WITH_FENNEL)
         ${LUA_DIR}/lbitlib.c
     )
 
+    if(IOS)
+        # TIC-80 opens its own Lua library set and does not expose io or os.
+        # The upstream io/os shell functions are unavailable on iOS.
+        list(REMOVE_ITEM LUA_SRC
+            ${LUA_DIR}/linit.c
+            ${LUA_DIR}/liolib.c
+            ${LUA_DIR}/loslib.c)
+    endif()
+
     add_library(luaapi STATIC
         ${LUA_SRC}
         ${CMAKE_SOURCE_DIR}/src/api/luaapi.c

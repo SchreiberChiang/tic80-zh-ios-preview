@@ -2,14 +2,14 @@ name: iPhone IPA
 
 on:
   push:
-    branches: [ios-preview]
+    branches: [ios-preview, ios-keyboard-preview-20261214]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tic80-ios-preview
+  group: tic80-ios-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

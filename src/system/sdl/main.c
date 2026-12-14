@@ -79,7 +79,9 @@ extern void gotoMenu(Studio* studio);
 SDL_Rect iosWindowSafeArea(SDL_Window* window);
 
 #if defined(TOUCH_INPUT_SUPPORT)
+#include "studio/studio.h"
 #include "ios_layout.h"
+#include "ios_editor_keys.h"
 #endif
 #endif
 
@@ -442,7 +444,7 @@ static void drawKeyboardLabels(tic_mem* tic, s32 shift)
     }
 }
 
-static void map2ram(tic_mem* tic)
+static void mapTouchKeyboardRam(tic_mem* tic)
 {
     memcpy(tic->ram->map.data, &studio_config(platform.studio)->cart->bank0.map, sizeof tic->ram->map);
     memcpy(tic->ram->tiles.data, &studio_config(platform.studio)->cart->bank0.tiles, sizeof tic->ram->tiles * TIC_SPRITE_BANKS);
@@ -486,7 +488,7 @@ static void initTouchKeyboard()
     {
         memcpy(tic->ram->vram.palette.data, studio_config(platform.studio)->cart->bank0.palette.vbank0.data, sizeof(tic_palette));
         tic_api_cls(tic, 0);
-        map2ram(tic);
+        mapTouchKeyboardRam(tic);
 
         initTouchKeyboardState(tic, &platform.keyboard.touch.texture.up, &platform.keyboard.touch.texture.upPixels, false);
         initTouchKeyboardState(tic, &platform.keyboard.touch.texture.down, &platform.keyboard.touch.texture.downPixels, true);
@@ -669,9 +671,50 @@ static void destroyGPU()
 }
 
 #if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+static struct {
+    bool hidden, symbols, active, strip, moved, suppressMouse;
+    SDL_TouchID touch;
+    SDL_FingerID finger;
+    SDL_Point start;
+    int startKey, page;
+    tic_key modifier;
+    EditorMode mode;
+} iosEditor;
+
+static bool iosUsesEditorKeys(void)
+{
+    const SDL_Rect bounds = touchBounds();
+    if(bounds.h <= bounds.w || bounds.w < 200 || bounds.h < 300) return false;
+    const EditorMode mode = getStudioMode(platform.studio);
+    return mode == TIC_CODE_MODE || mode == TIC_CONSOLE_MODE;
+}
+
+static SDL_Rect iosEditorControl(void)
+{
+    const SDL_Rect safe = touchBounds();
+    return (SDL_Rect){safe.x + safe.w - 76, safe.y + safe.h - 46, 68, 44};
+}
+
+static SDL_Rect iosNewEditorKeyboard(void)
+{
+    SDL_Rect safe = touchBounds();
+    const int w = safe.w - 16;
+    const int h = SDL_min(260, safe.h / 2);
+    return (SDL_Rect){safe.x+8,safe.y+safe.h-54-h,w,h};
+}
+
 static IosLayout currentIOSLayout()
 {
     const SDL_Rect bounds = touchBounds();
+    if(iosUsesEditorKeys())
+    {
+        const SDL_Rect keyboard = iosNewEditorKeyboard();
+        SDL_Rect allocation = bounds;
+        allocation.h -= iosEditor.hidden ? 50 : keyboard.h + 56;
+        IosLayout layout = iosLayout(allocation, false, true, false);
+        if(!iosEditor.hidden) layout.keyboard = keyboard;
+        return layout;
+    }
     const tic_mem* tic = studio_mem(platform.studio);
     const bool portrait = bounds.w < bounds.h;
     const bool nativeKeyboard = SDL_IsScreenKeyboardShown(platform.window);
@@ -727,6 +770,13 @@ static void processMouse()
 
     tic80_input* input = &platform.input;
 
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+    if(iosEditor.active || iosEditor.suppressMouse)
+    {
+        input->mouse.x = input->mouse.y = (u8)-1;
+        return; // This finger belongs to the keyboard, not the canvas.
+    }
+#endif
     if(SDL_GetRelativeMouseMode())
     {
         SDL_GetRelativeMouseState(&pt.x, &pt.y);
@@ -1183,8 +1233,80 @@ static void processGamepad()
 }
 
 #if defined(TOUCH_INPUT_SUPPORT)
+#if defined(__TIC_IOS__)
+static int iosEditorHit(SDL_Point point, bool* strip)
+{
+    const SDL_Rect control=iosEditorControl();
+    if(SDL_PointInRect(&point,&control))
+        return IosEditorToggle;
+    if(iosEditor.hidden) return tic_key_unknown;
+    const SDL_Rect box = iosNewEditorKeyboard();
+    IosEditorCap caps[IOS_MAX_CAPS];
+    const int count = iosMakeEditorCaps(box,iosEditor.page,iosEditor.symbols,caps);
+    for(int i=0;i<count;i++)
+        if(SDL_PointInRect(&point,&caps[i].rect))
+        {
+            *strip = i < 5;
+            return caps[i].key.key;
+        }
+    return tic_key_unknown;
+}
+
+static void iosEditorFinger(const SDL_TouchFingerEvent* e)
+{
+    if(!iosUsesEditorKeys()) return;
+    int w,h;
+    SDL_GetWindowSize(platform.window,&w,&h);
+    const SDL_Point p={(int)(e->x*w),(int)(e->y*h)};
+    bool strip=false;
+    if(e->type==SDL_FINGERDOWN)
+    {
+        if(iosEditor.active) return;
+        const int key=iosEditorHit(p,&strip);
+        if(key==tic_key_unknown) return;
+        iosEditor.active=true;iosEditor.strip=strip;iosEditor.moved=false;
+        iosEditor.finger=e->fingerId;iosEditor.touch=e->touchId;
+        iosEditor.start=p;iosEditor.startKey=key;
+        return;
+    }
+    if(!iosEditor.active || e->fingerId!=iosEditor.finger || e->touchId!=iosEditor.touch) return;
+    const int dx=p.x-iosEditor.start.x,dy=p.y-iosEditor.start.y;
+    if(e->type==SDL_FINGERMOTION)
+    {
+        if(dx>10||dx<-10||dy>10||dy<-10) iosEditor.moved=true;
+        return;
+    }
+    iosEditor.active=false;
+    iosEditor.suppressMouse=true;
+    const int end=iosEditorHit(p,&strip);
+    const int action=iosEditorAction(iosEditor.startKey,end,iosEditor.strip,dx,dy);
+    if(iosEditor.moved && !(iosEditor.strip && (dx >= 16 || dx <= -16) && dx*dx > dy*dy)) return;
+    if(action==IosEditorToggle)
+    {
+        iosEditor.hidden=!iosEditor.hidden;iosEditor.modifier=tic_key_unknown;
+    }
+    else if(action==IosEditorSymbols) iosEditor.symbols=!iosEditor.symbols;
+    else if(action==IosEditorNext) iosEditor.page=SDL_min(IOS_KEY_PAGES-1,iosEditor.page+1);
+    else if(action==IosEditorPrev) iosEditor.page=SDL_max(0,iosEditor.page-1);
+    else if(action==tic_key_ctrl || action==tic_key_alt || action==tic_key_shift)
+        iosEditor.modifier=iosEditor.modifier==action?tic_key_unknown:(tic_key)action;
+    else if(action>tic_key_unknown && action<tic_keys_count)
+    {
+        platform.keyboard.touch.state[action]=true;
+        if(iosEditor.modifier!=tic_key_unknown)
+            platform.keyboard.touch.state[iosEditor.modifier]=true;
+        platform.keyboard.touch.useText=true;
+        // KEYDOWN and the one-shot modifier are visible in the same TIC frame.
+        iosEditor.modifier=tic_key_unknown;
+    }
+}
+#endif
+
 static void processTouchInput()
 {
+#if defined(__TIC_IOS__)
+    if(iosUsesEditorKeys()) return; // SDL finger events are the sole owner of editor keys.
+#endif
     s32 devices = SDL_GetNumTouchDevices();
 
     for(s32 i = 0; i < devices; i++)
@@ -1242,6 +1364,10 @@ static void resetKeyboardStateOnFocusLoss()
 #if defined(TOUCH_INPUT_SUPPORT)
     ZEROMEM(platform.keyboard.touch.state);
 #endif
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+    iosEditor.active=false;
+    iosEditor.modifier=tic_key_unknown;
+#endif
 }
 
 tic_layout detect_keyboard_layout()
@@ -1282,6 +1408,15 @@ static void pollEvents()
 #if defined(TOUCH_INPUT_SUPPORT)
     ZEROMEM(platform.gamepad.touch.joystick);
     ZEROMEM(platform.keyboard.touch.state);
+#if defined(__TIC_IOS__)
+    const EditorMode mode=getStudioMode(platform.studio);
+    iosEditor.suppressMouse=false;
+    if(iosEditor.mode!=mode)
+    {
+        iosEditor.mode=mode;iosEditor.active=false;iosEditor.modifier=tic_key_unknown;
+    }
+    if(!iosUsesEditorKeys()) {iosEditor.active=false;iosEditor.modifier=tic_key_unknown;}
+#endif
 #endif
 
 #if defined(__TIC_ANDROID__)
@@ -1305,6 +1440,16 @@ static void pollEvents()
     {
         switch(event.type)
         {
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+            case SDL_FINGERDOWN:
+            case SDL_FINGERMOTION:
+            case SDL_FINGERUP:
+                iosEditorFinger(&event.tfinger);
+                break;
+            case SDL_APP_WILLENTERBACKGROUND:
+                resetKeyboardStateOnFocusLoss();
+                break;
+#endif
             case SDL_MOUSEMOTION:
             case SDL_MOUSEBUTTONDOWN:
             case SDL_MOUSEBUTTONUP:
@@ -1384,6 +1529,10 @@ static void pollEvents()
                         break;
                     case SDL_WINDOWEVENT_SIZE_CHANGED:
                     {
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+                        iosEditor.active=false;
+                        iosEditor.modifier=tic_key_unknown;
+#endif
                         platform.screen.force_redraw = true;
 
 #if defined(CRT_SHADER_SUPPORT)
@@ -1475,6 +1624,63 @@ bool tic_sys_keyboard_text(char* text)
 }
 
 #if defined(TOUCH_INPUT_SUPPORT)
+
+#if defined(__TIC_IOS__)
+static void iosFill(SDL_Rect r,u8 red,u8 green,u8 blue)
+{
+    SDL_Renderer* renderer=platform.screen.renderer.sdl;
+    SDL_SetRenderDrawColor(renderer,red,green,blue,255);
+    SDL_RenderFillRect(renderer,&r);
+}
+
+static void iosKeyText(SDL_Rect r,const char* text)
+{
+    static const u8 Font[]={
+#include "../../core/altfont.inl"
+    };
+    const int len=(int)strlen(text);
+    const int scale=SDL_max(1,SDL_min(3,SDL_min(r.w/(4*len+2),r.h/10)));
+    const int left=r.x+(r.w-(4*len-1)*scale)/2;
+    const int top=r.y+(r.h-6*scale)/2;
+    for(int i=0;i<len;i++)
+        for(int row=0;row<6;row++)
+            for(int col=0;col<4;col++)
+                if(Font[(u8)text[i]*8+row]&(1<<col))
+                    iosFill((SDL_Rect){left+(i*4+col)*scale,top+row*scale,scale,scale},51,60,87);
+}
+
+static void iosDrawCap(SDL_Rect r,const char* text,bool lit)
+{
+    if(r.w<6||r.h<7) return;
+    r.x+=1;r.y+=1;r.w-=2;r.h-=2;
+    iosFill(r,41,54,77);
+    SDL_Rect face={r.x+1,r.y+1,r.w-3,r.h-4};
+    if(lit) iosFill(face,167,240,112);
+    else iosFill(face,244,244,244);
+    iosKeyText(face,text);
+}
+
+static void renderIosEditorKeys(void)
+{
+    if(!iosEditor.hidden)
+    {
+        const SDL_Rect box=iosNewEditorKeyboard();
+        iosFill(box,216,224,232);
+        IosEditorCap caps[IOS_MAX_CAPS];
+        const int count=iosMakeEditorCaps(box,iosEditor.page,iosEditor.symbols,caps);
+        for(int i=0;i<count;i++)
+            iosDrawCap(caps[i].rect,caps[i].key.text,
+                       (iosEditor.modifier!=tic_key_unknown&&iosEditor.modifier==caps[i].key.key)
+                       ||(iosEditor.active&&!iosEditor.moved&&iosEditor.startKey==caps[i].key.key));
+        for(int i=0;i<IOS_KEY_PAGES;i++)
+            iosFill((SDL_Rect){box.x+box.w/2-25+14*i,box.y+box.h+14,7,7},
+                    i==iosEditor.page?167:86,i==iosEditor.page?240:108,i==iosEditor.page?112:134);
+    }
+    iosDrawCap(iosEditorControl(),iosEditor.hidden?"KEYS":"HIDE",false);
+    // Keep the scene's normal clear color for the next frame.
+    SDL_SetRenderDrawColor(platform.screen.renderer.sdl,24,26,38,255);
+}
+#endif
 
 static void renderKeyboard()
 {
@@ -2240,6 +2446,11 @@ static void gpuTick()
 
 #if defined(TOUCH_INPUT_SUPPORT)
 
+#if defined(__TIC_IOS__)
+    if(iosUsesEditorKeys())
+        renderIosEditorKeys();
+    else
+#endif
     if(isGamepadVisible())
         renderGamepad();
     else

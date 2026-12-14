@@ -30,6 +30,16 @@
             </array>
         </dict>
     </dict>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>iPhoneOS</string>
+    </array>
+    <key>MinimumOSVersion</key>
+    <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
+    <key>UIDeviceFamily</key>
+    <array>
+        <integer>1</integer>
+    </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIStatusBarHidden</key>

@@ -31,17 +31,17 @@ jobs:
         shell: bash
         run: |
           xcodebuild -version
-          cmake -S . -B out/iphoneos -G Xcode \
+          cmake -S . -B out/iphoneos -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SDL=ON -DBUILD_SOKOL=OFF \
             -DBUILD_WITH_LUA=ON -DBUILD_WITH_ALL=OFF \
             -DBUILD_EDITORS=ON -DBUILD_SURF=OFF -DBUILD_TOUCH_INPUT=ON
-          cmake --build out/iphoneos --config Release --target tic80 --parallel 4
+          cmake --build out/iphoneos --target tic80 --parallel 4
 
       - name: Verify and package IPA
         shell: bash

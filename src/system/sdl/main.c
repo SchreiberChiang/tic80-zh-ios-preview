@@ -2331,7 +2331,7 @@ static s32 start(s32 argc, char** argv, const char* folder)
                 const s32 Height = TIC80_FULLHEIGHT * studio_config(platform.studio)->uiScale;
 
                 s32 flags = SDL_WINDOW_SHOWN
-#if !defined(__EMSCRIPTEN__) && !defined(__MACOSX__)
+#if !defined(__EMSCRIPTEN__) && !defined(__MACOSX__) && !defined(__TIC_IOS__)
                             | SDL_WINDOW_ALLOW_HIGHDPI
 #endif
                             | SDL_WINDOW_RESIZABLE;

@@ -73,7 +73,7 @@
 #define TIC_LOCAL_VERSION TIC_LOCAL TIC_VERSION_HASH "/"
 #define TIC_CACHE         TIC_LOCAL "cache/"
 
-#define STUDIO_BAR_HEIGHT         (StudioMenuGlyphHeight + 1)
+#define STUDIO_BAR_HEIGHT         StudioMenuBarHeight
 #define STUDIO_TEXT_WIDTH         (TIC_FONT_WIDTH)
 #define STUDIO_TEXT_HEIGHT        (TIC_FONT_HEIGHT + 1)
 #define STUDIO_TEXT_BUFFER_WIDTH  (TIC80_WIDTH / STUDIO_TEXT_WIDTH)
@@ -283,6 +283,9 @@ void studioConfigChanged(Studio* studio);
 
 void setStudioMode(Studio* studio, EditorMode mode);
 EditorMode getStudioMode(Studio* studio);
+#if defined(BUILD_EDITORS)
+bool studio_code_caret(Studio* studio, tic_point* position);
+#endif
 
 // Where CODE and MAP content starts: 0 with autohide, 7 otherwise.
 s32 getStudioEditorTop(Studio* studio);

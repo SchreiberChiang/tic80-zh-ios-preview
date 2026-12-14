@@ -325,10 +325,11 @@ static void drawVolWaveSelector(Sfx* sfx, s32 x, s32 y)
         tic_rect rect;
         const char* tip;
     } Item;
+    enum { TabWidth = TIC_ALTFONT_WIDTH * 3 - 1, TabGap = 2 };
     static const Item Items[] =
         {
-            {"WAV", SFX_WAVE_PANEL, {TIC_ALTFONT_WIDTH * 3, 0, TIC_ALTFONT_WIDTH * 3, TIC_FONT_HEIGHT}, "wave data"},
-            {"VOL", SFX_VOLUME_PANEL, {0, 0, TIC_ALTFONT_WIDTH * 3, TIC_FONT_HEIGHT}, "volume data"},
+            {"WAV", SFX_WAVE_PANEL, {TabWidth + TabGap, 0, TabWidth, TIC_FONT_HEIGHT}, "wave data"},
+            {"VOL", SFX_VOLUME_PANEL, {0, 0, TabWidth, TIC_FONT_HEIGHT}, "volume data"},
         };
 
     for(s32 i = 0; i < COUNT_OF(Items); i++)
@@ -351,8 +352,8 @@ static void drawVolWaveSelector(Sfx* sfx, s32 x, s32 y)
                 sfx->volwave = item->panel;
         }
 
-        tic_api_print(tic, item->label, x + item->rect.x, y + item->rect.y, item->panel == sfx->volwave ? tic_color_light_green : hover ? tic_color_grey
-                                                                                                                                        : tic_color_dark_grey,
+        tic_api_print(tic, item->label, x + item->rect.x, y + item->rect.y, item->panel == sfx->volwave ? tic_color_light_green : hover ? tic_color_white
+                                                                                                                                        : tic_color_light_grey,
                       true, 1, true);
     }
 }
@@ -370,7 +371,7 @@ static void drawCanvas(Sfx* sfx, s32 x, s32 y, s32 canvasTab)
     drawPanelBorder(tic, x, y, Width, Height, tic_color_black);
 
     static const char* Labels[] = {"", "", "ARPEGG", "PITCH"};
-    tic_api_print(tic, Labels[canvasTab], x + 2, y + 2, tic_color_dark_grey, true, 1, true);
+    tic_api_print(tic, Labels[canvasTab], x + 2, y + 2, tic_color_light_grey, true, 1, true);
 
     switch(canvasTab)
     {
@@ -391,7 +392,7 @@ static void drawCanvas(Sfx* sfx, s32 x, s32 y, s32 canvasTab)
             break;
     }
 
-    tic_api_print(tic, "LOOP:", x + 2, y + 20, tic_color_dark_grey, true, 1, true);
+    tic_api_print(tic, "LOOP:", x + 2, y + 20, tic_color_light_grey, true, 1, true);
 
     enum
     {
@@ -1134,7 +1135,7 @@ static void drawSpeedPanel(Sfx* sfx, s32 x, s32 y)
         }
     }
 
-    tic_api_print(tic, "SPD", x, y, tic_color_dark_grey, true, 1, true);
+    tic_api_print(tic, "SPD", x, y, tic_color_light_grey, true, 1, true);
 
     for(s32 i = 0; i < Count; i++)
         tic_api_rect(tic, rect.x + i * ColWidthGap, rect.y, ColWidth, rect.h, i - MaxSpeed <= effect->speed ? tic_color_light_green : hover == i ? tic_color_grey
@@ -1214,7 +1215,7 @@ static void drawSelector(Sfx* sfx, s32 x, s32 y)
         char buf[] = "00";
         sprintf(buf, "%02i", sfx->index);
         tic_api_print(tic, buf, x + 20, y + 2, tic_color_light_green, true, 1, true);
-        tic_api_print(tic, "IDX", x + 6, y + 2, tic_color_dark_grey, true, 1, true);
+        tic_api_print(tic, "IDX", x + 6, y + 2, tic_color_light_grey, true, 1, true);
     }
 
     drawSpeedPanel(sfx, x + 40, y + 2);

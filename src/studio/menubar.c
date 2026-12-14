@@ -371,17 +371,17 @@ static tic_rect popupSize(const MenuBarCategory* category)
 
     s32 width = ItemPad * 2 + ((hasIcons(category) || hasToggles(category)) ? IconWidth : 0) +
                 labels + (right ? ItemPad * 2 + right : 0);
-    s32 height = category->count * MENUBAR_HEIGHT + PopupBorder * 2 + PopupPadY * 2;
+    s32 height = category->count * MENUBAR_ITEM_HEIGHT + PopupBorder * 2 + PopupPadY * 2;
 
-    return (tic_rect){0, 0, width, height};
+    return (tic_rect){0, 0, MIN(width, TIC80_WIDTH), height};
 }
 
 static tic_rect itemRect(const tic_rect* popup, s32 index)
 {
     return (tic_rect){popup->x + PopupBorder,
-                      popup->y + PopupBorder + PopupPadY + index * MENUBAR_HEIGHT,
+                      popup->y + PopupBorder + PopupPadY + index * MENUBAR_ITEM_HEIGHT,
                       popup->w - PopupBorder * 2,
-                      MENUBAR_HEIGHT};
+                      MENUBAR_ITEM_HEIGHT};
 }
 
 static tic_rect popupRect(const Menubar* menubar)
@@ -1484,10 +1484,11 @@ static void drawPopup(tic_mem* tic, const MenuBarCategory* category,
                 drawCheckLed(tic, rect.x + ItemPad, rect.y);
         }
 
+        const s32 trailing = item->submenu ? SubArrow : item->accel ? accelWidth(item->accel) : 0;
+        const s32 labelWidth = rect.w - 2 * ItemPad - iconX - (trailing ? trailing + ItemPad : 0);
         studioMenuDrawText(tic, studioMenuTranslate(item->label),
                            rect.x + ItemPad + iconX, rect.y + TextY,
-                           item->enabled ? tic_color_dark_grey : tic_color_grey,
-                           rect.w - ItemPad - iconX);
+                           item->enabled ? tic_color_dark_grey : tic_color_grey, labelWidth);
 
         if(item->submenu)
             tic_api_print(tic, ">", rect.x + rect.w - ItemPad - SubArrow,

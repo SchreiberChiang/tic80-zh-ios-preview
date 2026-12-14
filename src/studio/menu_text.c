@@ -1,4 +1,5 @@
 #include "menu_text.h"
+#include "utf8.h"
 #include "studio.h"
 
 enum
@@ -282,7 +283,11 @@ static const struct
     u8 rows[StudioMenuGlyphHeight];
 } MenuGlyphs[] =
 {
+#if defined(BUILD_EDITORS)
+#include "editor_zh_glyphs.inl"
+#else
 #include "menu_zh_glyphs.inl"
+#endif
 };
 
 static const u8* menuGlyph(u32 codepoint)
@@ -305,52 +310,32 @@ static const u8* menuGlyph(u32 codepoint)
     return NULL;
 }
 
-static u32 nextMenuCodepoint(const u8** text)
+void studioDrawUnicodeGlyph(tic_mem* tic, u32 codepoint, s32 x, s32 y, u8 color)
 {
-    u8 lead = *(*text)++;
-    if(lead < 0x80)
-        return lead;
+#if defined(_WIN32)
+    if(drawDinkieMenuGlyph(tic, codepoint, x, y, color))
+        return;
+#endif
 
-    u32 codepoint;
-    s32 remaining;
-
-    if((lead & 0xe0) == 0xc0)
+    const u8* glyph = menuGlyph(codepoint);
+    if(glyph)
     {
-        codepoint = lead & 0x1f;
-        remaining = 1;
-    }
-    else if((lead & 0xf0) == 0xe0)
-    {
-        codepoint = lead & 0x0f;
-        remaining = 2;
-    }
-    else if((lead & 0xf8) == 0xf0)
-    {
-        codepoint = lead & 0x07;
-        remaining = 3;
+        for(s32 row = 0; row < StudioMenuGlyphHeight; row++)
+            for(s32 col = 0; col < MenuChineseAdvance - 1; col++)
+                if(glyph[row] & (0x80 >> col))
+                    tic_api_pix(tic, x + col, y + row, color, false);
     }
     else
-        return '?';
-
-    for(s32 i = 0; i < remaining; i++)
-    {
-        u8 next = **text;
-        if((next & 0xc0) != 0x80)
-            return '?';
-
-        codepoint = (codepoint << 6) | (next & 0x3f);
-        ++*text;
-    }
-
-    return codepoint;
+        tic_api_print(tic, "?", x, y, color, true, 1, false);
 }
 
 s32 studioMenuTextWidth(const char* text)
 {
     s32 width = 0;
-    for(const u8* cursor = (const u8*)text; cursor && *cursor;)
+    for(const char* cursor = text; cursor && *cursor;)
     {
-        u32 codepoint = nextMenuCodepoint(&cursor);
+        u32 codepoint;
+        cursor += studioUtf8Decode(cursor, &codepoint);
         width += codepoint < 0x80 ? TIC_FONT_WIDTH : MenuChineseAdvance;
     }
     return width;
@@ -358,34 +343,18 @@ s32 studioMenuTextWidth(const char* text)
 
 void studioMenuDrawText(tic_mem* tic, const char* text, s32 x, s32 y, u8 color, s32 width)
 {
-    for(const u8* cursor = (const u8*)text; cursor && *cursor;)
+    for(const char* cursor = text; cursor && *cursor;)
     {
-        u32 codepoint = nextMenuCodepoint(&cursor);
+        u32 codepoint;
+        cursor += studioUtf8Decode(cursor, &codepoint);
         s32 advance = codepoint < 0x80 ? TIC_FONT_WIDTH : MenuChineseAdvance;
         if(width < advance)
             break;
 
-        bool drawn = false;
-#if defined(_WIN32)
         if(codepoint >= 0x80)
-            drawn = drawDinkieMenuGlyph(tic, codepoint, x, y, color);
-#endif
-        if(!drawn)
-        {
-            const u8* glyph = codepoint >= 0x80 ? menuGlyph(codepoint) : NULL;
-            if(glyph)
-            {
-                for(s32 row = 0; row < StudioMenuGlyphHeight; row++)
-                    for(s32 col = 0; col < MenuChineseAdvance - 1; col++)
-                        if(glyph[row] & (0x80 >> col))
-                            tic_api_pix(tic, x + col, y + row, color, false);
-            }
-            else
-            {
-                const char ascii[] = {codepoint < 0x80 ? (char)codepoint : '?', '\0'};
-                tic_api_print(tic, ascii, x, y, color, true, 1, false);
-            }
-        }
+            studioDrawUnicodeGlyph(tic, codepoint, x, y, color);
+        else
+            tic_api_print(tic, (char[]){(char)codepoint, '\0'}, x, y + StudioMenuGlyphHeight - TIC_FONT_HEIGHT, color, true, 1, false);
 
         x += advance;
         width -= advance;

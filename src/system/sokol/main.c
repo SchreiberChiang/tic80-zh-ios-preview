@@ -44,6 +44,10 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <wchar.h>
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+#include <commctrl.h>
+#include <imm.h>
+#endif
 #else
 #include <signal.h>
 #include <spawn.h>
@@ -84,7 +88,12 @@ static struct
         // Characters arrive faster than the machine ticks; a single slot would
         // keep only the last of a burst. `taken` is the frame's answer to
         // whether anything wanted them.
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+        u32 queue[256];
+        bool composing;
+#else
         char queue[64];
+#endif
         s32 head, tail;
         bool taken;
 
@@ -897,8 +906,14 @@ static void event_cb(const sapp_event* event)
                 break;
 
             // Control characters are keys of their own, not text.
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+            if(event->char_code >= 32 && event->char_code != 127 &&
+                platform.keyboard.head - platform.keyboard.tail < (s32)COUNT_OF(platform.keyboard.queue))
+                platform.keyboard.queue[platform.keyboard.head++ % COUNT_OF(platform.keyboard.queue)] = event->char_code;
+#else
             if(event->char_code >= 32 && event->char_code < 127 && platform.keyboard.head - platform.keyboard.tail < (s32)COUNT_OF(platform.keyboard.queue))
                 platform.keyboard.queue[platform.keyboard.head++ % COUNT_OF(platform.keyboard.queue)] = (char)event->char_code;
+#endif
 
             learn_layout(platform.keyboard.lastCode, event->char_code);
             break;
@@ -909,6 +924,9 @@ static void event_cb(const sapp_event* event)
             memset(platform.keyboard.state, 0, sizeof platform.keyboard.state);
             memset(platform.keyboard.pressed, 0, sizeof platform.keyboard.pressed);
             platform.pointer.left = platform.pointer.right = platform.pointer.middle = false;
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+            platform.keyboard.composing = false;
+#endif
             break;
 
         case SAPP_EVENTTYPE_MOUSE_LEAVE:
@@ -1176,6 +1194,65 @@ static Studio* create_studio(s32 scale)
                          TIC80_PIXEL_COLOR_RGBA8888, platform.appFolder, scale, tic_layout_qwerty);
 }
 
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+static void placeImeWindow(HWND window)
+{
+    tic_point caret;
+    if(!platform.studio || !studio_code_caret(platform.studio, &caret))
+        return;
+
+    RECT client;
+    if(!GetClientRect(window, &client) || !sapp_width() || !sapp_height())
+        return;
+
+    float x, y, w, h;
+    render_player_rect(platform.studio, &x, &y, &w, &h);
+    const float clientX = (float)(client.right - client.left) / sapp_width();
+    const float clientY = (float)(client.bottom - client.top) / sapp_height();
+    const LONG left = (LONG)((x + (caret.x + TIC80_OFFSET_LEFT) * w / TIC80_FULLWIDTH) * clientX);
+    const LONG top = (LONG)((y + (caret.y + TIC80_OFFSET_TOP) * h / TIC80_FULLHEIGHT) * clientY);
+    const LONG bottom = top + (LONG)(STUDIO_TEXT_HEIGHT * h * clientY / TIC80_FULLHEIGHT);
+
+    HIMC context = ImmGetContext(window);
+    if(context)
+    {
+        COMPOSITIONFORM composition = {.dwStyle = CFS_POINT, .ptCurrentPos = {left, top}};
+        CANDIDATEFORM candidate = {.dwStyle = CFS_EXCLUDE, .ptCurrentPos = {left, bottom},
+                                   .rcArea = {left, top, left + 1, bottom}};
+        ImmSetCompositionWindow(context, &composition);
+        ImmSetCandidateWindow(context, &candidate);
+        ImmReleaseContext(window, context);
+    }
+}
+
+static LRESULT CALLBACK imeWindowProc(HWND window, UINT msg, WPARAM key, LPARAM data,
+                                      UINT_PTR id, DWORD_PTR ref)
+{
+    (void)ref;
+    switch(msg)
+    {
+        case WM_IME_STARTCOMPOSITION:
+            platform.keyboard.composing = true;
+            placeImeWindow(window);
+            break;
+        case WM_IME_ENDCOMPOSITION:
+            platform.keyboard.composing = false;
+            break;
+        case WM_KEYDOWN:
+            // The IME owns composition keys. Let it handle them without
+            // sending a second Space, Enter or Backspace to the code editor.
+            if(key == VK_PROCESSKEY || platform.keyboard.composing)
+                return DefWindowProcW(window, msg, key, data);
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(window, imeWindowProc, id);
+            break;
+    }
+
+    return DefSubclassProc(window, msg, key, data);
+}
+#endif
+
 static void init_cb(void)
 {
     stm_setup();
@@ -1202,6 +1279,10 @@ static void init_cb(void)
         TIC80_LOGGER});
 
     platform.studio = create_studio(max_scale());
+
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+    SetWindowSubclass((HWND)sapp_win32_get_hwnd(), imeWindowProc, 1, 0);
+#endif
 
     set_window_icon();
 
@@ -1677,6 +1758,17 @@ void tic_sys_preseed(void)
     rand();
 }
 
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+u32 tic_sys_keyboard_codepoint(void)
+{
+    if(platform.keyboard.tail == platform.keyboard.head)
+        return 0;
+
+    platform.keyboard.taken = true;
+    return platform.keyboard.queue[platform.keyboard.tail++ % COUNT_OF(platform.keyboard.queue)];
+}
+#endif
+
 bool tic_sys_keyboard_text(char* text)
 {
     if(platform.keyboard.tail == platform.keyboard.head)
@@ -1697,8 +1789,13 @@ bool tic_sys_keyboard_text(char* text)
         return true;
     }
 
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+    const u32 symbol = tic_sys_keyboard_codepoint();
+    *text = symbol < 127 ? (char)symbol : '\0';
+#else
     *text = platform.keyboard.queue[platform.keyboard.tail++ % COUNT_OF(platform.keyboard.queue)];
     platform.keyboard.taken = true;
+#endif
     return true;
 }
 

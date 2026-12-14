@@ -43,6 +43,7 @@ struct Code
         };
 
         char* mouseDownPosition;
+        tic_point screen;
         s32 delay;
     } cursor;
 

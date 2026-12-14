@@ -33,7 +33,8 @@
 
 enum
 {
-    MENUBAR_HEIGHT = StudioMenuGlyphHeight + 1,
+    MENUBAR_HEIGHT = StudioMenuBarHeight,
+    MENUBAR_ITEM_HEIGHT = StudioMenuGlyphHeight + 1,
     MENUBAR_NO_MODE = -1,
 };
 

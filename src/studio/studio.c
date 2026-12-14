@@ -1315,6 +1315,15 @@ EditorMode getStudioMode(Studio* studio)
 }
 
 #if defined(BUILD_EDITORS)
+bool studio_code_caret(Studio* studio, tic_point* position)
+{
+    if(studio->mode != TIC_CODE_MODE || studio->menubar.captured || !studio->code)
+        return false;
+
+    *position = studio->code->cursor.screen;
+    return position->x >= 0 && position->y >= 0;
+}
+
 static void changeStudioMode(Studio* studio, s32 dir)
 {
     for(size_t i = 0; i < COUNT_OF(Modes); i++)

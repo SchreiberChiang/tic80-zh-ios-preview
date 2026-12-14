@@ -1290,7 +1290,10 @@ static void drawSheetVBank1(Sprite* sprite, s32 x, s32 y)
 
     tic_rect rect = {x, y, TIC_SPRITESHEET_SIZE, TIC_SPRITESHEET_SIZE};
 
-    tic_api_rectb(tic, rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, tic_color_white);
+    // The 128-pixel sheet already fills the space below the toolbar.
+    // Keep its origin for tile hit testing and draw the frame inside the visible area.
+    tic_api_rectb(tic, rect.x - 1, rect.y, rect.w + 2,
+                  MIN(rect.h + 1, TIC80_HEIGHT - rect.y), tic_color_light_grey);
 
     for(s32 i = 1; i < rect.h; i += 4)
     {
@@ -1319,9 +1322,10 @@ static void drawSheetVBank1(Sprite* sprite, s32 x, s32 y)
     }
 
     s32 bx = sprite->x * TIC_SPRITESIZE + x - 1;
-    s32 by = sprite->y * TIC_SPRITESIZE + y - 1;
-
-    tic_api_rectb(tic, bx, by, sprite->size + 2, sprite->size + 2, tic_color_white);
+    const s32 selectionY = sprite->y * TIC_SPRITESIZE + y;
+    const s32 top = MAX(y, selectionY - 1);
+    const s32 bottom = MIN(TIC80_HEIGHT, selectionY + sprite->size + 1);
+    tic_api_rectb(tic, bx, top, sprite->size + 2, bottom - top, tic_color_white);
 }
 
 static void drawSheet(Sprite* sprite, s32 x, s32 y)

@@ -256,22 +256,23 @@ static void drawCursorPos(Map* map, s32 x, s32 y)
 
     sprintf(pos, "%03i:%03i", tx, ty);
 
-    s32 width = tic_api_print(map->tic, pos, TIC80_WIDTH, 0, tic_color_dark_green, true, 1, false);
+    const bool replace = map->mode == MAP_FILL_MODE && tic_api_key(map->tic, tic_key_ctrl);
+    const s32 width = (s32)strlen(pos) * TIC_FONT_WIDTH + 2;
+    const s32 height = (replace ? 2 : 1) * TIC_FONT_HEIGHT + 2;
+    s32 px = x + TIC_SPRITESIZE + 2;
+    if(px + width > TIC80_WIDTH)
+        px = x - width - 1;
+    px = CLAMP(px, 0, TIC80_WIDTH - width);
 
-    s32 px = x + (TIC_SPRITESIZE + 3);
-    if(px + width >= TIC80_WIDTH) px = x - (width + 2);
+    s32 py = y - height - 1;
+    if(py < MAP_INPUT_Y)
+        py = y + TIC_SPRITESIZE + 2;
+    py = CLAMP(py, MAP_INPUT_Y, TIC80_HEIGHT - height);
 
-    s32 py = y - (TIC_FONT_HEIGHT + 2);
-    if(py <= MAP_INPUT_Y) py = y + (TIC_SPRITESIZE + 3);
-
-    tic_api_rect(map->tic, px - 1, py - 1, width + 1, TIC_FONT_HEIGHT + 1, tic_color_white);
-    tic_api_print(map->tic, pos, px, py, tic_color_light_grey, true, 1, false);
-
-    if(map->mode == MAP_FILL_MODE && tic_api_key(map->tic, tic_key_ctrl))
-    {
-        tic_api_rect(map->tic, px - 1, py - 1 + TIC_FONT_HEIGHT, width + 1, TIC_FONT_HEIGHT + 1, tic_color_white);
-        tic_api_print(map->tic, "replace", px, py + TIC_FONT_HEIGHT, tic_color_dark_blue, true, 1, false);
-    }
+    tic_api_rect(map->tic, px, py, width, height, tic_color_white);
+    tic_api_print(map->tic, pos, px + 1, py + 1, tic_color_dark_blue, true, 1, false);
+    if(replace)
+        tic_api_print(map->tic, "replace", px + 1, py + 1 + TIC_FONT_HEIGHT, tic_color_dark_blue, true, 1, false);
 }
 
 static inline void ram2map(const tic_ram* ram, tic_map* src)

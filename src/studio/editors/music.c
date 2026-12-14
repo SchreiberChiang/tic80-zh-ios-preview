@@ -199,7 +199,7 @@ static void drawSwitch(Music* music, s32 x, s32 y, const char* label, s32 value,
     tic_api_print(tic, label, x, y + 1, tic_color_black, true, 1, false);
     tic_api_print(tic, label, x, y, tic_color_white, true, 1, false);
 
-    x += (s32)(strlen(label) * TIC_FONT_WIDTH + TIC_ALTFONT_WIDTH);
+    x += (s32)(strlen(label) * TIC_FONT_WIDTH + TIC_ALTFONT_WIDTH + 1);
 
     {
         tic_rect rect = {x - TIC_ALTFONT_WIDTH, y, TIC_ALTFONT_WIDTH, TIC_FONT_HEIGHT};
@@ -1725,10 +1725,10 @@ static void drawTopPanel(Music* music, s32 x, s32 y)
 {
     tic_track* track = getTrack(music);
 
-    drawSwitch(music, x, y, "TRACK", music->track, setIndex);
-    drawSwitch(music, x += TIC_FONT_WIDTH * 9, y, "TEMPO", track->tempo + DEFAULT_TEMPO, setTempo);
-    drawSwitch(music, x += TIC_FONT_WIDTH * 10, y, "SPD", track->speed + DEFAULT_SPEED, setSpeed);
-    drawSwitch(music, x + TIC_FONT_WIDTH * 7, y, "ROWS", MUSIC_PATTERN_ROWS - track->rows, setRows);
+    drawSwitch(music, x, y, "TRK", music->track, setIndex);
+    drawSwitch(music, x + 49, y, "BPM", track->tempo + DEFAULT_TEMPO, setTempo);
+    drawSwitch(music, x + 104, y, "SPD", track->speed + DEFAULT_SPEED, setSpeed);
+    drawSwitch(music, x + 154, y, "ROWS", MUSIC_PATTERN_ROWS - track->rows, setRows);
 }
 
 static void drawTrackerFrames(Music* music, s32 x, s32 y)
@@ -2025,7 +2025,7 @@ static void drawPianoFrames(Music* music, s32 x, s32 y)
 
     drawEditPanel(music, x, y, Width, Height);
 
-    tic_api_print(tic, "FRM", x + 1, y + 2, tic_color_grey, true, 1, true);
+    tic_api_print(tic, "FRM", x + 1, y + 2, tic_color_light_grey, true, 1, true);
 
     {
         tic_rect rect = {x, y + Header - 1, TIC_FONT_WIDTH * 2 + 1, MUSIC_FRAMES * TIC_FONT_HEIGHT};
@@ -2056,7 +2056,7 @@ static void drawPianoFrames(Music* music, s32 x, s32 y)
             sprintf(index, "%02i", i);
             u8 color = (playFrame == i || (playFrame < 0 && music->startFrame == i))
                            ? tic_color_white
-                       : music->frame == i ? tic_color_grey
+                       : music->frame == i ? tic_color_light_grey
                                            : tic_color_dark_grey;
             tic_api_print(tic, index, x + 1, y + Header + i * TIC_FONT_HEIGHT, color, true, 1, false);
         }
@@ -2246,7 +2246,7 @@ static void drawPianoRowColumn(Music* music, s32 x, s32 y)
         }
     }
 
-    tic_api_print(tic, "ROW", x + 1, y + 2, tic_color_grey, true, 1, true);
+    tic_api_print(tic, "ROW", x + 1, y + 2, tic_color_light_grey, true, 1, true);
 
     for(s32 r = 0; r < TRACKER_ROWS; r++)
     {
@@ -2255,7 +2255,7 @@ static void drawPianoRowColumn(Music* music, s32 x, s32 y)
         char label[sizeof "00"];
         sprintf(label, "%02i", index);
         bool isStartPos = index == music->startRow && music->startFrame == music->frame;
-        u8 color = pattern && noteBeat(music, index) ? tic_color_grey : tic_color_dark_grey;
+        u8 color = pattern && noteBeat(music, index) ? tic_color_light_grey : tic_color_grey;
         tic_api_print(tic, label, x + 1, y + Header + r * TIC_FONT_HEIGHT, isStartPos ? tic_color_white : color, true, 1, false);
     }
 }
@@ -2460,7 +2460,7 @@ static void drawPianoOctaveColumn(Music* music, s32 x, s32 y)
         OctaveHeight = TIC_FONT_HEIGHT
     };
 
-    tic_api_print(tic, "OCTAVE", x + 4, y + 2, tic_color_grey, true, 1, true);
+    tic_api_print(tic, "OCTAVE", x + 4, y + 2, tic_color_light_grey, true, 1, true);
     drawStereoSeparator(music, x, y + 8);
 
     tic_track_pattern* pattern = getFramePattern(music, music->piano.col, music->frame);
@@ -2565,7 +2565,7 @@ static void drawPianoSfxColumn(Music* music, s32 x, s32 y)
     }
 
     tic_api_rect(tic, x, y + 1, TIC_FONT_WIDTH * 2 + 1, Header + TRACKER_ROWS * TIC_FONT_HEIGHT - 1, tic_color_dark_grey);
-    tic_api_print(tic, "SFX", x + 1, y + 2, tic_color_grey, true, 1, true);
+    tic_api_print(tic, "SFX", x + 1, y + 2, tic_color_light_grey, true, 1, true);
 
     const tic_track_pattern* pattern = getFramePattern(music, music->piano.col, music->frame);
     if(pattern)
@@ -2657,7 +2657,7 @@ static void drawPianoCommandColumn(Music* music, s32 x, s32 y)
         }
     }
 
-    tic_api_print(tic, "COMMAND", x + 8, y + 2, tic_color_grey, true, 1, true);
+    tic_api_print(tic, "COMMAND", x + 8, y + 2, tic_color_light_grey, true, 1, true);
     drawStereoSeparator(music, x + 6, y + 8);
 
     if(pattern)
@@ -2747,8 +2747,8 @@ static void drawPianoXYColumn(Music* music, s32 x, s32 y)
     }
 
     tic_api_rect(tic, x, y + 1, TIC_FONT_WIDTH * 2 + 1, Header + TRACKER_ROWS * TIC_FONT_HEIGHT - 1, tic_color_dark_grey);
-    tic_api_print(tic, "X", x + 2, y + 2, tic_color_grey, true, 1, true);
-    tic_api_print(tic, "Y", x + 8, y + 2, tic_color_grey, true, 1, true);
+    tic_api_print(tic, "X", x + 2, y + 2, tic_color_light_grey, true, 1, true);
+    tic_api_print(tic, "Y", x + 8, y + 2, tic_color_light_grey, true, 1, true);
 
     if(pattern)
     {
@@ -3004,7 +3004,7 @@ static void tick(Music* music)
 
     tic_api_cls(music->tic, tic_color_grey);
     drawTopPanel(music, 2, STUDIO_BAR_HEIGHT + 3);
-    drawWaveform(music, 205, 9);
+    drawWaveform(music, 205, STUDIO_BAR_HEIGHT + 1);
 
     switch(music->tab)
     {

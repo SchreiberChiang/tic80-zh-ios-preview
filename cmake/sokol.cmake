@@ -124,6 +124,12 @@ if(BUILD_SOKOL)
 
     target_link_libraries(${TIC80_TARGET} PRIVATE tic80studio sokol)
 
+    if(WIN32 AND BUILD_EDITORS)
+        target_compile_definitions(tic80studio PRIVATE TIC_STUDIO_CODEPOINT_INPUT)
+        target_compile_definitions(${TIC80_TARGET} PRIVATE TIC_STUDIO_CODEPOINT_INPUT)
+        target_link_libraries(${TIC80_TARGET} PRIVATE imm32 comctl32)
+    endif()
+
     if(BUILD_TOUCH_INPUT)
         # The same name the SDL layer's touch input is compiled under.
         target_compile_definitions(${TIC80_TARGET} PRIVATE TOUCH_INPUT_SUPPORT)

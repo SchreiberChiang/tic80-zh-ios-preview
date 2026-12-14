@@ -70,6 +70,9 @@ extern "C"
     void tic_sys_open_url(const char* path);
     void tic_sys_preseed();
     bool tic_sys_keyboard_text(char* text);
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+    u32 tic_sys_keyboard_codepoint(void);
+#endif
     void tic_sys_update_config();
     void tic_sys_default_mapping(tic_mapping* mapping);
 

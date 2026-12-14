@@ -22,6 +22,8 @@
 
 #include "code.h"
 #include "studio/ui.h"
+#include "studio/menu_text.h"
+#include "studio/utf8.h"
 #include "ext/history.h"
 
 #include <ctype.h>
@@ -32,18 +34,26 @@
 #define TEXT_CURSOR_BLINK_PERIOD TIC80_FRAMERATE
 #define MIN_GUTTER_WIDTH         7
 
-// The right outline panel keeps its height when the status bar is hidden.
-#define OUTLINE_HEIGHT (TIC80_HEIGHT - STUDIO_BAR_HEIGHT - STUDIO_TEXT_HEIGHT)
-#define OUTLINE_ROWS   (OUTLINE_HEIGHT / STUDIO_TEXT_HEIGHT)
-
-static s32 getCodeHeight(const Code* code)
+enum
 {
-    return TIC80_HEIGHT - getStudioEditorTop(code->studio) - (code->showStatusbar ? STUDIO_TEXT_HEIGHT : 0);
+    CodeLineHeight = StudioMenuGlyphHeight + 1,
+    CodeStatusHeight = StudioMenuGlyphHeight + 2,
+    CodeBorder = 1,
+    CodeTextInset = 1,
+    CodeStatusPadding = 2,
+    CodePopupHeight = CodeLineHeight + 1,
+};
+
+static s32 getCodeTop(const Code* code)
+{
+    const bool popup = code->mode != TEXT_EDIT_MODE && code->mode != TEXT_BOOKMARK_MODE;
+    return getStudioEditorTop(code->studio) + CodeBorder + (popup ? CodePopupHeight : 0);
 }
 
 static s32 getCodeTextHeight(const Code* code)
 {
-    return getCodeHeight(code) / STUDIO_TEXT_HEIGHT;
+    const s32 bottom = TIC80_HEIGHT - (code->showStatusbar ? CodeStatusHeight : 0);
+    return (bottom - getCodeTop(code)) / CodeLineHeight;
 }
 #define SIDEBAR_WIDTH (12 * TIC_FONT_WIDTH)
 
@@ -176,7 +186,7 @@ static inline s32 getCodeEditorWidth(Code* code)
 {
     s32 width;
     getWidths(code, NULL, &width);
-    return width;
+    return width - 2 * CodeBorder - CodeTextInset;
 }
 
 static inline s32 getGutterWidth(Code* code)
@@ -186,6 +196,12 @@ static inline s32 getGutterWidth(Code* code)
     return width;
 }
 
+static tic_rect getCodeRect(Code* code)
+{
+    return (tic_rect){getGutterWidth(code) + CodeBorder, getCodeTop(code),
+                      getCodeEditorWidth(code) + CodeTextInset, getCodeTextHeight(code) * CodeLineHeight};
+}
+
 static void drawStatus(Code* code)
 {
     if(!code->showStatusbar)
@@ -193,15 +209,16 @@ static void drawStatus(Code* code)
 
     enum
     {
-        Height = STUDIO_TEXT_HEIGHT,
-        StatusY = TIC80_HEIGHT - TIC_FONT_HEIGHT
+        Height = CodeStatusHeight,
+        StatusTop = TIC80_HEIGHT - Height,
+        StatusY = StatusTop + 1
     };
 
     Bytebattle* bb = getBytebattle(code->studio);
 
     if(bb)
     {
-        tic_api_rect(code->tic, 0, TIC80_HEIGHT - Height, TIC80_WIDTH, Height, getCodeColor(code));
+        tic_api_rect(code->tic, 0, StatusTop, TIC80_WIDTH, Height, getCodeColor(code));
         if(!bb->battle.hidetime)
         {
             sprintf(code->status.size, "%i/%i", (u32)strlen(code->src), bb->limit.current);
@@ -216,12 +233,15 @@ static void drawStatus(Code* code)
     }
     else
     {
-        tic_api_rect(code->tic, 0, TIC80_HEIGHT - Height, TIC80_WIDTH, Height, code->status.color);
+        tic_api_rect(code->tic, 0, StatusTop, TIC80_WIDTH, Height, code->status.color);
     }
 
-    tic_api_print(code->tic, code->status.line, 0, StatusY, getConfig(code->studio)->theme.code.BG, true, 1, false);
-    tic_api_print(code->tic, code->status.size, TIC80_WIDTH - (s32)strlen(code->status.size) * TIC_FONT_WIDTH,
-                  StatusY, getConfig(code->studio)->theme.code.BG, true, 1, false);
+    const u8 color = getConfig(code->studio)->theme.code.BG;
+    const s32 sizeWidth = studioMenuTextWidth(code->status.size);
+    const s32 right = TIC80_WIDTH - CodeStatusPadding - sizeWidth;
+    studioMenuDrawText(code->tic, code->status.line, CodeStatusPadding, StatusY,
+                       color, right - 2 * CodeStatusPadding);
+    studioMenuDrawText(code->tic, code->status.size, right, StatusY, color, sizeWidth);
 }
 
 static char* getPosByLine(char* ptr, s32 line)
@@ -279,8 +299,8 @@ static void drawGutter(Code* code)
 
     tic_mem* tic = code->tic;
     const s32 gutterWidth = getGutterWidth(code);
-    const s32 gutterHeight = getCodeHeight(code);
-    tic_rect rect = {0, getStudioEditorTop(code->studio), gutterWidth, gutterHeight};
+    const s32 rows = getCodeTextHeight(code);
+    tic_rect rect = {0, getCodeTop(code), gutterWidth, rows * CodeLineHeight};
     s32 mouseOverLine = -1;
 
     // draw the background rectangle
@@ -292,8 +312,8 @@ static void drawGutter(Code* code)
         // draw a bookmark preview
         setCursor(code->studio, tic_cursor_hand);
         showTooltip(code->studio, "BOOKMARK [ctrl+f1]");
-        s32 line = mouseOverLine = (tic_api_mouse(tic).y - rect.y) / STUDIO_TEXT_HEIGHT;
-        drawBitIcon(code->studio, tic_icon_bookmark, rect.x + gutterWidth - TIC_SPRITESIZE + 1, rect.y + line * STUDIO_TEXT_HEIGHT - 1, tic_color_dark_grey);
+        s32 line = mouseOverLine = (tic_api_mouse(tic).y - rect.y) / CodeLineHeight;
+        drawBitIcon(code->studio, tic_icon_bookmark, rect.x + gutterWidth - TIC_SPRITESIZE + 1, rect.y + line * CodeLineHeight, tic_color_dark_grey);
         // and toggle the bookmark if we clicked it
         if(checkMouseClick(code->studio, &rect, tic_mouse_left))
             toggleBookmark(code, getPosByLine(code->src, line + code->scroll.y));
@@ -303,7 +323,7 @@ static void drawGutter(Code* code)
     const char* pointer = code->src;
     const CodeState* syntaxPointer = code->state;
     s32 y = -code->scroll.y;
-    while(y < 0)
+    while(*pointer && y < 0)
     {
         syntaxPointer++;
         if(*pointer++ == '\n')
@@ -316,12 +336,12 @@ static void drawGutter(Code* code)
     codeGetPos(code, &cursorX, &cursorY);
 
     // render all the bookmarks and line numbers
-    while(*pointer && y < STUDIO_TEXT_BUFFER_HEIGHT)
+    while(*pointer && y < rows)
     {
         if(syntaxPointer++->bookmark)
         {
-            drawBitIcon(code->studio, tic_icon_bookmark, rect.x + gutterWidth - TIC_SPRITESIZE + 1, rect.y + y * STUDIO_TEXT_HEIGHT, tic_color_black);
-            drawBitIcon(code->studio, tic_icon_bookmark, rect.x + gutterWidth - TIC_SPRITESIZE + 1, rect.y + y * STUDIO_TEXT_HEIGHT - 1, tic_color_yellow);
+            drawBitIcon(code->studio, tic_icon_bookmark, rect.x + gutterWidth - TIC_SPRITESIZE + 1, rect.y + y * CodeLineHeight + CodeTextInset, tic_color_black);
+            drawBitIcon(code->studio, tic_icon_bookmark, rect.x + gutterWidth - TIC_SPRITESIZE + 1, rect.y + y * CodeLineHeight, tic_color_yellow);
             somethingDrawn = true;
         }
         else if(!somethingDrawn && code->lineNumbers && y != mouseOverLine)
@@ -330,7 +350,7 @@ static void drawGutter(Code* code)
             snprintf(buf, sizeof(buf), "%d", lineNumber);
             somethingDrawn = true;
             s32 offset = (s32)strlen(buf) * TIC_ALTFONT_WIDTH;
-            tic_api_print(tic, buf, rect.x + gutterWidth - offset, rect.y + y * STUDIO_TEXT_HEIGHT, y + code->scroll.y == cursorY ? tic_color_white : tic_color_dark_grey, true, 1, true);
+            tic_api_print(tic, buf, rect.x + gutterWidth - offset, rect.y + y * CodeLineHeight + CodeTextInset, y + code->scroll.y == cursorY ? tic_color_white : tic_color_dark_grey, true, 1, true);
         }
 
         if(*pointer++ == '\n')
@@ -351,26 +371,38 @@ static inline void drawChar(tic_mem* tic, char symbol, s32 x, s32 y, u8 color, b
     tic_api_print(tic, (char[]){symbol, '\0'}, x, y, color, true, 1, alt);
 }
 
-static s32 getTabColumnWidth(Code* code, s32 column)
-{
-    s32 tabSize = getConfig(code->studio)->options.tabSize;
-    if(tabSize <= 0) tabSize = 1;
+enum { CodeWideAdvance = StudioMenuGlyphHeight + 1 };
 
-    return tabSize - column % tabSize;
+static void drawCodeGlyph(Code* code, u32 symbol, bool wide, s32 x, s32 y, u8 color)
+{
+    if(wide)
+        studioDrawUnicodeGlyph(code->tic, symbol, x, y - 1, color);
+    else
+        drawChar(code->tic, (char)symbol, x, y, color, code->altFont);
+}
+
+static s32 getCodeAdvance(Code* code, char symbol, bool wide, s32 lineX)
+{
+    if(symbol == '\t')
+    {
+        const s32 size = MAX(1, getConfig(code->studio)->options.tabSize) * getFontWidth(code);
+        return size - lineX % size;
+    }
+    return wide ? CodeWideAdvance : getFontWidth(code);
 }
 
 static void drawTab(Code* code, s32 x, s32 y, s32 width, u8 color)
 {
     tic_mem* tic = code->tic;
 
-    for(s32 offset = 0; offset < width; offset += getFontWidth(code))
+    for(s32 offset = 0; offset + getFontWidth(code) <= width; offset += getFontWidth(code))
     {
         drawChar(tic, '\t', x, y, color, code->altFont);
         x += getFontWidth(code);
     }
 }
 
-static void drawCursor(Code* code, s32 x, s32 y, char symbol)
+static void drawCursor(Code* code, s32 x, s32 y, u32 symbol, bool wide)
 {
     bool inverse = code->cursor.delay || code->tickCounter % TEXT_CURSOR_BLINK_PERIOD < TEXT_CURSOR_BLINK_PERIOD / 2;
 
@@ -380,7 +412,7 @@ static void drawCursor(Code* code, s32 x, s32 y, char symbol)
     if(inverse)
     {
         bool alt = getConfig(code->studio)->theme.code.altCaret;
-        s32 width = alt ? (code->altFont ? 1 : 2) : getFontWidth(code) + 1;
+        s32 width = alt ? (code->altFont ? 1 : 2) : (wide ? CodeWideAdvance : getFontWidth(code)) + 1;
 
         if(code->shadowText)
             tic_api_rect(code->tic, x, y, width, TIC_FONT_HEIGHT + 1, 0);
@@ -388,7 +420,7 @@ static void drawCursor(Code* code, s32 x, s32 y, char symbol)
         tic_api_rect(code->tic, x - 1, y - 1, width, TIC_FONT_HEIGHT + 1, getConfig(code->studio)->theme.code.cursor);
 
         if(symbol && !alt)
-            drawChar(code->tic, symbol, x, y, getConfig(code->studio)->theme.code.BG, code->altFont);
+            drawCodeGlyph(code, symbol, wide, x, y, getConfig(code->studio)->theme.code.BG);
     }
 }
 
@@ -401,13 +433,11 @@ static void drawMatchedDelim(Code* code, s32 x, s32 y, char symbol, u8 color)
 
 static void drawCode(Code* code, bool withCursor)
 {
-    s32 gutterWidth, codeWidth;
-    getWidths(code, &gutterWidth, &codeWidth);
-    tic_rect rect = {gutterWidth, getStudioEditorTop(code->studio), codeWidth, getCodeHeight(code)};
+    const tic_rect rect = getCodeRect(code);
 
-    s32 xStart = rect.x - code->scroll.x * getFontWidth(code);
+    s32 xStart = rect.x + CodeTextInset - code->scroll.x * getFontWidth(code);
     s32 x = xStart;
-    s32 y = rect.y;
+    s32 y = rect.y + CodeTextInset;
     const char* pointer = code->src;
 
     u8 selectColor = getConfig(code->studio)->theme.code.select;
@@ -440,8 +470,9 @@ static void drawCode(Code* code, bool withCursor)
     {
         s32 x;
         s32 y;
-        char symbol;
-    } cursor = {-1, -1, 0};
+        u32 symbol;
+        bool wide;
+    } cursor = {-1, -1, 0, false};
     struct
     {
         s32 x;
@@ -450,21 +481,20 @@ static void drawCode(Code* code, bool withCursor)
         u8 color;
     } matchedDelim = {-1, -1, 0, 0};
 
-    while(*pointer)
+    tic_api_clip(code->tic, rect.x, rect.y, rect.w, rect.h);
+    while(*pointer && y < rect.y + rect.h)
     {
-        char symbol = *pointer;
-        s32 x_offset = getFontWidth(code);
-        s32 column = (x - xStart) / getFontWidth(code);
+        u32 symbol;
+        const s32 bytes = studioUtf8Decode(pointer, &symbol);
+        const bool wide = bytes > 1;
+        const s32 x_offset = getCodeAdvance(code, *pointer, wide, x - xStart);
 
-        if(symbol == '\t')
-            x_offset *= getTabColumnWidth(code, column);
-
-        if(x >= -getFontWidth(code) && x < TIC80_WIDTH && y >= -TIC_FONT_HEIGHT && y < TIC80_HEIGHT)
+        if(x + x_offset > rect.x && x < rect.x + rect.w)
         {
             if(code->cursor.selection && pointer >= selection.start && pointer < selection.end)
             {
                 if(code->shadowText)
-                    tic_api_rect(code->tic, x, y, getFontWidth(code) + 1, TIC_FONT_HEIGHT + 1, tic_color_black);
+                    tic_api_rect(code->tic, x, y, x_offset + 1, TIC_FONT_HEIGHT + 1, tic_color_black);
 
                 if(symbol == '\t')
                 {
@@ -476,61 +506,63 @@ static void drawCode(Code* code, bool withCursor)
                 }
                 else
                 {
-                    tic_api_rect(code->tic, x - 1, y - 1, getFontWidth(code) + 1, TIC_FONT_HEIGHT + 1, selectColor);
-                    drawChar(code->tic, symbol, x, y, tic_color_dark_grey, code->altFont);
+                    tic_api_rect(code->tic, x - 1, y - 1, x_offset + 1, TIC_FONT_HEIGHT + 1, selectColor);
+                    drawCodeGlyph(code, symbol, wide, x, y, tic_color_dark_grey);
                 }
             }
             else
             {
                 if(code->shadowText)
-                    drawChar(code->tic, symbol, x + 1, y + 1, 0, code->altFont);
+                    drawCodeGlyph(code, symbol, wide, x + 1, y + 1, 0);
 
                 if(symbol == '\t')
                     drawTab(code, x, y, x_offset, colors[syntaxPointer->syntax]);
                 else
-                    drawChar(code->tic, symbol, x, y, colors[syntaxPointer->syntax], code->altFont);
+                    drawCodeGlyph(code, symbol, wide, x, y, colors[syntaxPointer->syntax]);
             }
         }
 
         if(code->cursor.position == pointer)
-            cursor.x = x, cursor.y = y, cursor.symbol = symbol;
+            cursor.x = x, cursor.y = y, cursor.symbol = symbol, cursor.wide = wide;
 
         if(code->matchedDelim == pointer)
         {
-            matchedDelim.x = x, matchedDelim.y = y, matchedDelim.symbol = symbol,
+            matchedDelim.x = x, matchedDelim.y = y, matchedDelim.symbol = (char)symbol,
             matchedDelim.color = colors[syntaxPointer->syntax];
         }
 
         if(symbol == '\n')
         {
             x = xStart;
-            y += STUDIO_TEXT_HEIGHT;
-            if(y >= TIC80_HEIGHT)
-            {
-                // break early if we are below the visible screen viewport
-                break;
-            }
+            y += CodeLineHeight;
         }
         else
             x += x_offset;
 
-        pointer++;
-        syntaxPointer++;
+        pointer += bytes;
+        syntaxPointer += bytes;
     }
-
-    drawGutter(code);
 
     if(code->cursor.position == pointer)
         cursor.x = x, cursor.y = y;
 
-    if(withCursor && cursor.x >= gutterWidth && cursor.y >= 0)
-        drawCursor(code, cursor.x, cursor.y, cursor.symbol);
+    if(withCursor && cursor.x >= rect.x && cursor.x < rect.x + rect.w &&
+        cursor.y >= rect.y && cursor.y < rect.y + rect.h)
+    {
+        code->cursor.screen = (tic_point){cursor.x, cursor.y};
+        drawCursor(code, cursor.x, cursor.y, cursor.symbol, cursor.wide);
+    }
+    else
+        code->cursor.screen = (tic_point){-1, -1};
 
     if(matchedDelim.symbol)
     {
         drawMatchedDelim(code, matchedDelim.x, matchedDelim.y,
                          matchedDelim.symbol, matchedDelim.color);
     }
+
+    tic_api_clip(code->tic, 0, 0, TIC80_WIDTH, TIC80_HEIGHT);
+    drawGutter(code);
 }
 
 static void getCursorPosition(Code* code, s32* x, s32* y)
@@ -540,7 +572,7 @@ static void getCursorPosition(Code* code, s32* x, s32* y)
 
     const char* pointer = code->src;
 
-    while(*pointer && code->cursor.position != pointer)
+    while(*pointer && pointer < code->cursor.position)
     {
         if(*pointer == '\n')
         {
@@ -550,33 +582,31 @@ static void getCursorPosition(Code* code, s32* x, s32* y)
         else
             column++;
 
-        pointer++;
+        pointer += studioUtf8Length(pointer);
     }
 
     if(x) *x = column;
     if(y) *y = line;
 }
 
-// The column the caret is drawn in: a tab covers the cells up to its stop, so
-// the screen math counts it as the width it takes.
-static s32 getVisualCursorColumn(Code* code)
+// Pixel position within the line, including narrower Chinese cells and tabs.
+static s32 getVisualCursorX(Code* code)
 {
     const char* pointer = code->src;
-    s32 column = 0;
+    s32 x = 0;
 
-    while(*pointer && code->cursor.position != pointer)
+    while(*pointer && pointer < code->cursor.position)
     {
+        const s32 bytes = studioUtf8Length(pointer);
         if(*pointer == '\n')
-            column = 0;
-        else if(*pointer == '\t')
-            column += getTabColumnWidth(code, column);
+            x = 0;
         else
-            column++;
+            x += getCodeAdvance(code, *pointer, bytes > 1, x);
 
-        pointer++;
+        pointer += bytes;
     }
 
-    return column;
+    return x;
 }
 
 void codeGetPos(Code* code, s32* x, s32* y)
@@ -647,19 +677,24 @@ const char* findMatchedDelim(Code* code, const char* current)
 
 static void updateEditor(Code* code)
 {
+    code->cursor.position = studioUtf8Start(code->src, code->cursor.position);
+    if(code->cursor.selection)
+        code->cursor.selection = studioUtf8Start(code->src, code->cursor.selection);
     s32 column = 0;
     s32 line = 0;
     getCursorPosition(code, &column, &line);
     if(getConfig(code->studio)->theme.code.matchDelimiters)
         code->matchedDelim = findMatchedDelim(code, code->cursor.position);
 
-    const s32 BufferWidth = getCodeEditorWidth(code) / getFontWidth(code);
-    const s32 visualColumn = getVisualCursorColumn(code);
+    const s32 cell = getFontWidth(code);
+    const s32 width = getCodeEditorWidth(code);
+    const s32 visualX = getVisualCursorX(code);
+    const s32 scrollX = code->scroll.x * cell;
 
-    if(visualColumn < code->scroll.x)
-        code->scroll.x = visualColumn;
-    else if(visualColumn >= code->scroll.x + BufferWidth)
-        code->scroll.x = visualColumn - BufferWidth + 1;
+    if(visualX < scrollX)
+        code->scroll.x = visualX / cell;
+    else if(visualX >= scrollX + width)
+        code->scroll.x = (visualX - width) / cell + 1;
 
     if(line < code->scroll.y)
         code->scroll.y = line;
@@ -669,10 +704,11 @@ static void updateEditor(Code* code)
     code->cursor.delay = TEXT_CURSOR_DELAY;
 
     code->status.lineCount = getLinesCount(code);
-    sprintf(code->status.line, "line %i/%i col %i", line + 1, code->status.lineCount + 1, column + 1);
+    snprintf(code->status.line, sizeof code->status.line, "行 %i/%i 列 %i",
+             line + 1, code->status.lineCount + 1, column + 1);
     {
         s32 codeLen = (s32)strlen(code->src);
-        sprintf(code->status.size, "size %i/%i", codeLen, (s32)MAX_CODE);
+        snprintf(code->status.size, sizeof code->status.size, "代码大小 %i/%i", codeLen, (s32)MAX_CODE);
         code->status.color = codeLen > (s32)MAX_CODE ? tic_color_red : tic_color_white;
     }
 }
@@ -998,46 +1034,41 @@ static s32 getLineSize(const char* line)
     return size;
 }
 
-static char* getVisualPosByLine(Code* code, char* line, s32 column)
+static char* getVisualPosByLine(Code* code, char* line, s32 x)
 {
-    if(column <= 0) return line;
-
     s32 visual = 0;
     char* ptr = line;
-
     while(*ptr && *ptr != '\n')
     {
-        if(*ptr == '\t')
+        const s32 bytes = studioUtf8Length(ptr);
+        const s32 width = getCodeAdvance(code, *ptr, bytes > 1, visual);
+        if(x < visual + width)
         {
-            s32 width = getTabColumnWidth(code, visual);
-
-            if(column < visual + width)
-            {
-                s32 left = column - visual;
-                s32 right = visual + width - column;
-
-                return right <= left ? ptr + 1 : ptr;
-            }
-
-            visual += width;
-            ptr++;
-
-            continue;
+            if((bytes > 1 || *ptr == '\t') && x - visual >= visual + width - x)
+                return ptr + bytes;
+            return ptr;
         }
 
-        if(column == visual)
-            return ptr;
-
-        visual++;
-        ptr++;
+        visual += width;
+        ptr += bytes;
     }
 
     return ptr;
 }
 
+static char* getPosByColumn(char* line, s32 column)
+{
+    while(column-- > 0 && *line && *line != '\n')
+        line += studioUtf8Length(line);
+    return line;
+}
+
 static void updateColumn(Code* code)
 {
-    code->cursor.column = (s32)(code->cursor.position - getLine(code));
+    s32 column = 0;
+    for(const char* ptr = getLine(code); ptr < code->cursor.position; ptr += studioUtf8Length(ptr))
+        column++;
+    code->cursor.column = column;
 }
 
 static void updateCursorPosition(Code* code, char* position)
@@ -1061,27 +1092,18 @@ static void setCursorPosition(Code* code, s32 cx, s32 cy)
 
     while(*pointer)
     {
-        if(y == cy && x == cx)
-        {
-            updateCursorPosition(code, pointer);
-            return;
-        }
+        if(y == cy && (x == cx || *pointer == '\n'))
+            break;
 
         if(*pointer == '\n')
         {
-            if(y == cy && cx > x)
-            {
-                updateCursorPosition(code, pointer);
-                return;
-            }
-
             x = 0;
             y++;
         }
         else
             x++;
 
-        pointer++;
+        pointer += studioUtf8Length(pointer);
     }
 
     updateCursorPosition(code, pointer);
@@ -1089,13 +1111,7 @@ static void setCursorPosition(Code* code, s32 cx, s32 cy)
 
 static void startLine(Code* code)
 {
-    char* start = code->src;
-    while(code->cursor.position > start + 1)
-    {
-        if(islineend(*(code->cursor.position - 1)))
-            break;
-        --code->cursor.position;
-    }
+    code->cursor.position = getLine(code);
     updateColumn(code);
 }
 
@@ -1112,20 +1128,12 @@ static void endLine(Code* code)
 
 static void upLine(Code* code)
 {
-    char* prevLine = getPrevLine(code);
-    size_t prevSize = getLineSize(prevLine);
-    size_t size = code->cursor.column;
-
-    code->cursor.position = prevLine + (prevSize > size ? size : prevSize);
+    code->cursor.position = getPosByColumn(getPrevLine(code), code->cursor.column);
 }
 
 static void downLine(Code* code)
 {
-    char* nextLine = getNextLine(code);
-    size_t nextSize = getLineSize(nextLine);
-    size_t size = code->cursor.column;
-
-    code->cursor.position = nextLine + (nextSize > size ? size : nextSize);
+    code->cursor.position = getPosByColumn(getNextLine(code), code->cursor.column);
 }
 
 static void leftColumn(Code* code)
@@ -1134,7 +1142,7 @@ static void leftColumn(Code* code)
 
     if(code->cursor.position > start)
     {
-        code->cursor.position--;
+        code->cursor.position = studioUtf8Previous(start, code->cursor.position);
         updateColumn(code);
     }
 }
@@ -1143,7 +1151,7 @@ static void rightColumn(Code* code)
 {
     if(*code->cursor.position)
     {
-        code->cursor.position++;
+        code->cursor.position += studioUtf8Length(code->cursor.position);
         updateColumn(code);
     }
 }
@@ -1153,23 +1161,24 @@ typedef bool (*tic_code_predicate)(Code* code, char c);
 static char* leftPos(Code* code, char* pos, tic_code_predicate pred)
 {
     const char* start = code->src;
-    if(pos > start)
-    {
-        if(pred(code, *pos))
-            while(pos > start && pred(code, *(pos - 1)))
-                pos--;
-        else
-            while(pos > start && !pred(code, *(pos - 1)))
-                pos--;
+    if(pos <= start)
         return pos;
-    }
 
-    return code->cursor.position;
+    pos = studioUtf8Previous(start, pos);
+    const bool word = pred(code, *pos);
+    while(pos > start)
+    {
+        char* prev = studioUtf8Previous(start, pos);
+        if(pred(code, *prev) != word)
+            break;
+        pos = prev;
+    }
+    return pos;
 }
 
 static char* leftWordPos(Code* code)
 {
-    return leftPos(code, code->cursor.position - 1, isalnum_);
+    return leftPos(code, code->cursor.position, isalnum_);
 }
 
 static void leftWord(Code* code)
@@ -1231,12 +1240,9 @@ static char* rightPos(Code* code, char* pos, tic_code_predicate pred)
 
     if(pos < end)
     {
-        if(pred(code, *pos))
-            while(pos < end && pred(code, *pos))
-                pos++;
-        else
-            while(pos < end && !pred(code, *pos))
-                pos++;
+        const bool word = pred(code, *pos);
+        while(pos < end && pred(code, *pos) == word)
+            pos += studioUtf8Length(pos);
     }
 
     return pos;
@@ -1447,12 +1453,12 @@ static bool structuredDeleteOverride(Code* code, char* pos)
 
 static void deleteChar(Code* code)
 {
-    if(!replaceSelection(code))
+    if(!replaceSelection(code) && *code->cursor.position)
     {
         if(structuredDeleteOverride(code, code->cursor.position))
             return;
 
-        deleteCode(code, code->cursor.position, code->cursor.position + 1);
+        deleteCode(code, code->cursor.position, code->cursor.position + studioUtf8Length(code->cursor.position));
         history(code);
         parseSyntaxColor(code);
     }
@@ -1464,12 +1470,14 @@ static void backspaceChar(Code* code)
 {
     if(!replaceSelection(code) && code->cursor.position > code->src)
     {
-        char* pos = --code->cursor.position;
+        char* end = code->cursor.position;
+        char* pos = studioUtf8Previous(code->src, end);
+        code->cursor.position = pos;
 
         if(structuredDeleteOverride(code, pos))
             return;
 
-        deleteCode(code, pos, pos + 1);
+        deleteCode(code, pos, end);
         history(code);
         parseSyntaxColor(code);
     }
@@ -1479,20 +1487,11 @@ static void backspaceChar(Code* code)
 
 static void deleteWord(Code* code)
 {
-    const char* end = code->src + strlen(code->src);
     char* pos = code->cursor.position;
-
-    if(pos < end)
+    char* end = rightWordPos(code);
+    if(pos != end)
     {
-        if(isalnum_(code, *pos))
-            while(pos < end && isalnum_(code, *pos))
-                pos++;
-        else
-            while(pos < end && !isalnum_(code, *pos))
-                pos++;
-
-        deleteCode(code, code->cursor.position, pos);
-
+        deleteCode(code, pos, end);
         history(code);
         parseSyntaxColor(code);
     }
@@ -1500,21 +1499,13 @@ static void deleteWord(Code* code)
 
 static void backspaceWord(Code* code)
 {
-    const char* start = code->src;
-    char* pos = code->cursor.position - 1;
-
-    if(pos > start)
+    char* pos = code->cursor.position;
+    char* start = leftWordPos(code);
+    if(start != pos)
     {
-        if(isalnum_(code, *pos))
-            while(pos > start && isalnum_(code, *(pos - 1)))
-                pos--;
-        else
-            while(pos > start && !isalnum_(code, *(pos - 1)))
-                pos--;
-
-        deleteCode(code, pos, code->cursor.position);
-
-        code->cursor.position = pos;
+        deleteCode(code, start, pos);
+        code->cursor.position = start;
+        updateColumn(code);
         history(code);
         parseSyntaxColor(code);
     }
@@ -1712,48 +1703,76 @@ static void cutToClipboard(Code* code, bool killSelection)
     //no call to history because it gets called in replaceSelection
 }
 
+static bool insertText(Code* code, const char* text, bool truncate)
+{
+    const char* pos = code->cursor.position;
+    const char* sel = code->cursor.selection;
+    const size_t selected = sel ? (size_t)(MAX(pos, sel) - MIN(pos, sel)) : 0;
+    const size_t length = strlen(code->src) - selected;
+    if(length >= MAX_CODE)
+        return false;
+
+    const size_t room = MAX_CODE - length;
+    size_t size = 0;
+    while(text[size])
+    {
+        const size_t bytes = (size_t)studioUtf8Length(text + size);
+        if(bytes > room - size)
+        {
+            if(!truncate)
+                return false;
+            break;
+        }
+        size += bytes;
+    }
+
+    if(!size)
+        return false;
+
+    replaceSelection(code);
+    insertCodeSize(code, code->cursor.position, text, (s32)size);
+    code->cursor.position += size;
+    updateColumn(code);
+    history(code);
+    parseSyntaxColor(code);
+    return true;
+}
+
 static void copyFromClipboard(Code* code, bool killSelection)
 {
-    if(tic_sys_clipboard_has())
+    if(!tic_sys_clipboard_has())
+        return;
+
+    char* clipboard = tic_sys_clipboard_get();
+    if(clipboard)
     {
-        char* clipboard = tic_sys_clipboard_get();
-
-        if(clipboard)
-        {
-            removeInvalidChars(clipboard);
-            size_t size = strlen(clipboard);
-
-            if(size)
-            {
-                replaceSelection(code);
-
-                // cut clipboard code if overall code > max code size
-                {
-                    size_t codeSize = strlen(code->src);
-
-                    if(codeSize >= MAX_CODE)
-                        return;
-
-                    if(codeSize + size > MAX_CODE)
-                    {
-                        size = MAX_CODE - codeSize;
-                        clipboard[size] = '\0';
-                    }
-                }
-
-                insertCode(code, code->cursor.position, clipboard);
-                code->cursor.position += size;
-
-                if(killSelection)
-                    code->cursor.selection = NULL;
-
-                history(code);
-                parseSyntaxColor(code);
-            }
-
-            tic_sys_clipboard_free(clipboard);
-        }
+        removeInvalidChars(clipboard);
+        if(insertText(code, clipboard, true) && killSelection)
+            code->cursor.selection = NULL;
+        tic_sys_clipboard_free(clipboard);
     }
+}
+
+static bool processTextInput(Code* code, char shortcutText)
+{
+    u32 symbol = (u8)shortcutText;
+#if defined(TIC_STUDIO_CODEPOINT_INPUT)
+    if(!symbol)
+        symbol = tic_sys_keyboard_codepoint();
+#endif
+    if(!symbol)
+        symbol = (u8)getKeyboardText(code->studio);
+    if(!symbol)
+        return false;
+
+    if(symbol < 0x80)
+    {
+        inputSymbol(code, (char)symbol);
+        return true;
+    }
+
+    char text[5] = {0};
+    return studioUtf8Encode(symbol, text) && insertText(code, text, false);
 }
 
 static void update(Code* code)
@@ -1990,7 +2009,7 @@ static void recenterScroll(Code* code, bool emacsMode)
     s32 line = 0;
     getCursorPosition(code, NULL, &line);
 
-    s32 desiredCol = getVisualCursorColumn(code) - getCodeEditorWidth(code) / getFontWidth(code) / 2;
+    s32 desiredCol = (getVisualCursorX(code) - getCodeEditorWidth(code) / 2) / getFontWidth(code);
     s32 desiredLine = MAX(0, line - getCodeTextHeight(code) / 2);
 
     if(emacsMode && code->scroll.y == desiredLine)
@@ -2043,22 +2062,24 @@ static bool isFilterMatch(const char* buffer, s32 size, const char* filter)
     return *filter == 0;
 }
 
-static void drawFilterMatch(Code* code, s32 x, s32 y, const char* orig, s32 size, const char* filter)
+static void drawFilterMatch(Code* code, s32 x, s32 y, const char* text, s32 size, const char* filter)
 {
-    while(size--)
+    for(s32 offset = 0; offset < size && text[offset] && x < TIC80_WIDTH;)
     {
-        bool match = tolower((u8)(*orig)) == tolower((u8)(*filter));
-        u8 color = match ? tic_color_orange : tic_color_white;
+        u32 symbol;
+        const s32 bytes = studioUtf8Decode(text + offset, &symbol);
+        if(offset + bytes > size)
+            break;
 
+        const bool match = *filter && bytes == 1 && tolower((u8)symbol) == tolower((u8)*filter);
         if(code->shadowText)
-            drawChar(code->tic, *orig, x + 1, y + 1, tic_color_black, code->altFont);
+            drawCodeGlyph(code, symbol, bytes > 1, x + 1, y + 1, tic_color_black);
+        drawCodeGlyph(code, symbol, bytes > 1, x, y, match ? tic_color_orange : tic_color_white);
 
-        drawChar(code->tic, *orig, x, y, color, code->altFont);
-        x += getFontWidth(code);
+        x += bytes > 1 ? CodeWideAdvance : getFontWidth(code);
+        offset += bytes;
         if(match)
             filter++;
-
-        orig++;
     }
 }
 
@@ -2982,12 +3003,8 @@ static void processViKeyboard(Code* code)
 
         else if(clear || shift)
         {
-            char sym = getKeyboardText(code->studio);
-            if(sym)
-            {
-                inputSymbol(code, sym);
+            if(processTextInput(code, 0))
                 updateEditor(code);
-            }
         }
     }
     else if(mode == VI_NORMAL)
@@ -3034,7 +3051,7 @@ static void processViKeyboard(Code* code)
             size_t col = code->cursor.column;
             goHome(code);
             newLine(code);
-            code->cursor.position += col;
+            code->cursor.position = getPosByColumn(code->cursor.position, (s32)col);
             updateColumn(code);
         }
 
@@ -3574,23 +3591,14 @@ static void processKeyboard(Code* code)
 
     if(changedSelection || usedKeybinding)
         updateEditor(code);
-    else
-    {
-        char sym = text ? text : getKeyboardText(code->studio);
-        if(sym)
-        {
-            inputSymbol(code, sym);
-            updateEditor(code);
-        }
-    }
+    else if(processTextInput(code, text))
+        updateEditor(code);
 }
 
 static void processMouse(Code* code)
 {
     tic_mem* tic = code->tic;
-    s32 gutterWidth, codeWidth;
-    getWidths(code, &gutterWidth, &codeWidth);
-    tic_rect rect = {gutterWidth, getStudioEditorTop(code->studio), codeWidth, getCodeHeight(code)};
+    const tic_rect rect = getCodeRect(code);
 
     if(checkMousePos(code->studio, &rect))
     {
@@ -3602,7 +3610,7 @@ static void processMouse(Code* code)
             if(useDrag)
             {
                 code->scroll.x = (code->scroll.start.x - tic_api_mouse(tic).x) / getFontWidth(code);
-                code->scroll.y = (code->scroll.start.y - tic_api_mouse(tic).y) / STUDIO_TEXT_HEIGHT;
+                code->scroll.y = (code->scroll.start.y - tic_api_mouse(tic).y) / CodeLineHeight;
 
                 normalizeScroll(code);
             }
@@ -3616,7 +3624,7 @@ static void processMouse(Code* code)
                 code->scroll.active = true;
 
                 code->scroll.start.x = tic_api_mouse(tic).x + code->scroll.x * getFontWidth(code);
-                code->scroll.start.y = tic_api_mouse(tic).y + code->scroll.y * STUDIO_TEXT_HEIGHT;
+                code->scroll.start.y = tic_api_mouse(tic).y + code->scroll.y * CodeLineHeight;
             }
             else
             {
@@ -3630,11 +3638,11 @@ static void processMouse(Code* code)
                     s32 mx = tic_api_mouse(tic).x;
                     s32 my = tic_api_mouse(tic).y;
 
-                    s32 x = (mx - rect.x) / getFontWidth(code);
-                    s32 y = (my - rect.y) / STUDIO_TEXT_HEIGHT;
+                    s32 x = mx - rect.x - CodeTextInset + code->scroll.x * getFontWidth(code);
+                    s32 y = (my - rect.y) / CodeLineHeight;
 
                     char* position = code->cursor.position;
-                    setCursorPositionVisual(code, x + code->scroll.x, y + code->scroll.y);
+                    setCursorPositionVisual(code, x, y + code->scroll.y);
 
                     if(tic_api_key(tic, tic_key_shift))
                     {
@@ -3698,25 +3706,29 @@ static void textEditTick(Code* code)
 
 static void drawPopupBar(Code* code, const char* title)
 {
-    s32 pos = code->anim.pos;
-    const s32 TextX = getGutterWidth(code);
+    tic_mem* tic = code->tic;
+    const s32 x = getGutterWidth(code) + CodeStatusPadding;
+    const s32 top = getStudioEditorTop(code->studio);
+    const s32 y = top + code->anim.pos;
+    const s32 textY = y + 1;
+    const s32 cell = getFontWidth(code);
+    const s32 inputX = x + (s32)strlen(title) * cell;
+    const s32 columns = MAX(0, (TIC80_WIDTH - CodeStatusPadding - inputX - cell) / cell);
+    const char* text = code->popup.text;
+    const s32 hidden = MAX(0, (s32)strlen(text) - columns);
+    text += hidden;
 
-    const s32 bar = getStudioEditorTop(code->studio);
-    tic_api_rect(code->tic, 0, bar + pos, TIC80_WIDTH, TIC_FONT_HEIGHT + 1, tic_color_grey);
-
-    s32 textY = (bar + 1) + pos;
-
+    tic_api_clip(tic, 0, top, TIC80_WIDTH, CodePopupHeight);
+    tic_api_rect(tic, 0, y, TIC80_WIDTH, CodePopupHeight, tic_color_grey);
     if(code->shadowText)
-        tic_api_print(code->tic, title, TextX + 1, textY + 1, tic_color_black, true, 1, code->altFont);
-
-    tic_api_print(code->tic, title, TextX, textY, tic_color_white, true, 1, code->altFont);
-
-    if(code->shadowText)
-        tic_api_print(code->tic, code->popup.text, TextX + (s32)strlen(title) * getFontWidth(code) + 1, textY + 1, tic_color_black, true, 1, code->altFont);
-
-    tic_api_print(code->tic, code->popup.text, TextX + (s32)strlen(title) * getFontWidth(code), textY, tic_color_white, true, 1, code->altFont);
-
-    drawCursor(code, TextX + (s32)(strlen(title) + strlen(code->popup.text)) * getFontWidth(code), textY, ' ');
+    {
+        tic_api_print(tic, title, x + 1, textY + 1, tic_color_black, true, 1, code->altFont);
+        tic_api_print(tic, text, inputX + 1, textY + 1, tic_color_black, true, 1, code->altFont);
+    }
+    tic_api_print(tic, title, x, textY, tic_color_white, true, 1, code->altFont);
+    tic_api_print(tic, text, inputX, textY, tic_color_white, true, 1, code->altFont);
+    drawCursor(code, inputX + (s32)strlen(text) * cell, textY, ' ', false);
+    tic_api_clip(tic, 0, 0, TIC80_WIDTH, TIC80_HEIGHT);
 }
 
 static void updateFindCode(Code* code, char* pos)
@@ -3920,80 +3932,71 @@ static void textGoToTick(Code* code)
 
     tic_api_cls(tic, getConfig(code->studio)->theme.code.BG);
 
-    if(code->jump.line >= 0)
-        tic_api_rect(tic, 0, (code->jump.line - code->scroll.y) * (TIC_FONT_HEIGHT + 1) + getStudioEditorTop(code->studio),
-                     TIC80_WIDTH, TIC_FONT_HEIGHT + 2, getConfig(code->studio)->theme.code.select);
+    const s32 visibleLine = code->jump.line - code->scroll.y;
+    if(visibleLine >= 0 && visibleLine < getCodeTextHeight(code))
+    {
+        const tic_rect rect = getCodeRect(code);
+        tic_api_rect(tic, rect.x, rect.y + visibleLine * CodeLineHeight,
+                     rect.w, CodeLineHeight, getConfig(code->studio)->theme.code.select);
+    }
 
     drawCode(code, false);
     drawPopupBar(code, "GOTO:");
     drawStatus(code);
 }
 
-static void drawSidebarBar(Code* code, s32 x, s32 y)
+static void drawSidebarBar(Code* code, s32 x)
 {
     tic_mem* tic = code->tic;
-    tic_rect rect = {x, y, TIC80_WIDTH - x, TIC80_HEIGHT - y};
+    const s32 y = getCodeTop(code);
+    const s32 rows = getCodeTextHeight(code);
+    const tic_rect rect = {x - 1, y, TIC80_WIDTH - x + 1, rows * CodeLineHeight};
+    const s32 first = code->sidebar.scroll;
+    const s32 end = MIN(first + rows, code->sidebar.size);
 
     if(checkMousePos(code->studio, &rect))
     {
-        s32 mx = tic_api_mouse(tic).y - rect.y;
-        mx /= STUDIO_TEXT_HEIGHT;
-        mx += code->sidebar.scroll;
-
-        if(mx >= 0 && mx < code->sidebar.size && code->sidebar.items[mx].pos)
+        const s32 index = first + (tic_api_mouse(tic).y - y) / CodeLineHeight;
+        if(index < end && code->sidebar.items[index].pos)
         {
             setCursor(code->studio, tic_cursor_hand);
-
             if(checkMouseDown(code->studio, &rect, tic_mouse_left))
             {
-                code->sidebar.index = mx;
+                code->sidebar.index = index;
                 updateSidebarCode(code);
             }
-
             if(checkMouseClick(code->studio, &rect, tic_mouse_left))
                 setCodeMode(code, TEXT_EDIT_MODE);
         }
     }
 
-    tic_api_rect(code->tic, rect.x - 1, rect.y, rect.w + 1, rect.h, tic_color_grey);
-
-    y -= code->sidebar.scroll * STUDIO_TEXT_HEIGHT - 1;
-
-    char filter[STUDIO_TEXT_BUFFER_WIDTH];
-    strncpy(filter, code->popup.text, sizeof(filter));
-
-    if(code->sidebar.size)
+    tic_api_clip(tic, rect.x, rect.y, rect.w, rect.h);
+    tic_api_rect(tic, rect.x, rect.y, rect.w, rect.h, tic_color_grey);
+    for(s32 i = first; i < end; i++)
     {
-        tic_api_rect(code->tic, rect.x - 1, rect.y + (code->sidebar.index - code->sidebar.scroll) * STUDIO_TEXT_HEIGHT,
-                     rect.w + 1, TIC_FONT_HEIGHT + 2, tic_color_red);
+        const tic_outline_item* item = &code->sidebar.items[i];
+        const s32 rowY = y + (i - first) * CodeLineHeight;
+        if(i == code->sidebar.index)
+            tic_api_rect(tic, rect.x, rowY, rect.w, CodeLineHeight, tic_color_red);
 
-        for(const tic_outline_item *ptr = code->sidebar.items, *end = ptr + code->sidebar.size;
-            ptr != end; ptr++, y += STUDIO_TEXT_HEIGHT)
+        const char* text = item->pos;
+        s32 size = item->size;
+        while(size > 0 && (*text == ' ' || *text == '\t'))
         {
-            // find the first non-space character
-            const char* trimmed = ptr->pos;
-            while(*trimmed && *trimmed != '\n' && *trimmed != '\r' && isspace((u8)(*trimmed)))
-                trimmed++;
-
-            // calculate the new size after trimming
-            size_t trimmed_size = ptr->size - (trimmed - ptr->pos);
-
-            drawFilterMatch(code, x, y, trimmed, (s32)trimmed_size, filter);
+            text++;
+            size--;
         }
+        drawFilterMatch(code, x + 1, rowY + 1, text, size, code->popup.text);
     }
-    else
-    {
-        if(code->shadowText)
-            tic_api_print(code->tic, "(empty)", x + 1, y + 1, tic_color_black, true, 1, code->altFont);
-
-        tic_api_print(code->tic, "(empty)", x, y, tic_color_white, true, 1, code->altFont);
-    }
+    if(!code->sidebar.size)
+        tic_api_print(tic, "(empty)", x + 1, y + 1, tic_color_white, true, 1, code->altFont);
+    tic_api_clip(tic, 0, 0, TIC80_WIDTH, TIC80_HEIGHT);
 }
 
 static void normSidebarScroll(Code* code)
 {
-    code->sidebar.scroll = code->sidebar.size > OUTLINE_ROWS
-                               ? CLAMP(code->sidebar.scroll, 0, code->sidebar.size - OUTLINE_ROWS)
+    code->sidebar.scroll = code->sidebar.size > getCodeTextHeight(code)
+                               ? CLAMP(code->sidebar.scroll, 0, code->sidebar.size - getCodeTextHeight(code))
                                : 0;
 }
 
@@ -4005,9 +4008,9 @@ static void updateSidebarIndex(Code* code, s32 value)
     code->sidebar.index = CLAMP(value, 0, code->sidebar.size - 1);
 
     if(code->sidebar.index - code->sidebar.scroll < 0)
-        code->sidebar.scroll -= OUTLINE_ROWS;
-    else if(code->sidebar.index - code->sidebar.scroll >= OUTLINE_ROWS)
-        code->sidebar.scroll += OUTLINE_ROWS;
+        code->sidebar.scroll -= getCodeTextHeight(code);
+    else if(code->sidebar.index - code->sidebar.scroll >= getCodeTextHeight(code))
+        code->sidebar.scroll += getCodeTextHeight(code);
 
     updateSidebarCode(code);
     normSidebarScroll(code);
@@ -4038,10 +4041,10 @@ static void processSidebar(Code* code)
         updateSidebarIndex(code, code->sidebar.index + 1);
 
     else if(keyWasPressed(code->studio, tic_key_left) || keyWasPressed(code->studio, tic_key_pageup))
-        updateSidebarIndex(code, code->sidebar.index - OUTLINE_ROWS);
+        updateSidebarIndex(code, code->sidebar.index - getCodeTextHeight(code));
 
     else if(keyWasPressed(code->studio, tic_key_right) || keyWasPressed(code->studio, tic_key_pagedown))
-        updateSidebarIndex(code, code->sidebar.index + OUTLINE_ROWS);
+        updateSidebarIndex(code, code->sidebar.index + getCodeTextHeight(code));
 
     else if(keyWasPressed(code->studio, tic_key_home))
         updateSidebarIndex(code, 0);
@@ -4063,8 +4066,8 @@ static void textBookmarkTick(Code* code)
     tic_api_cls(code->tic, getConfig(code->studio)->theme.code.BG);
 
     drawCode(code, false);
+    drawSidebarBar(code, (TIC80_WIDTH - SIDEBAR_WIDTH) + code->anim.sidebar);
     drawStatus(code);
-    drawSidebarBar(code, (TIC80_WIDTH - SIDEBAR_WIDTH) + code->anim.sidebar, TIC_FONT_HEIGHT + 1);
 }
 
 static void textOutlineTick(Code* code)
@@ -4095,8 +4098,8 @@ static void textOutlineTick(Code* code)
     tic_api_cls(code->tic, getConfig(code->studio)->theme.code.BG);
 
     drawCode(code, false);
+    drawSidebarBar(code, (TIC80_WIDTH - SIDEBAR_WIDTH) + code->anim.sidebar);
     drawStatus(code);
-    drawSidebarBar(code, (TIC80_WIDTH - SIDEBAR_WIDTH) + code->anim.sidebar, 2 * (TIC_FONT_HEIGHT + 1));
     drawPopupBar(code, "FUNC:");
 }
 
@@ -4211,7 +4214,7 @@ void initCode(Code* code, Studio* studio)
         .src = src->data,
         .tick = tick,
         .escape = escape,
-        .cursor = {{src->data, NULL, 0}, NULL, 0},
+        .cursor = {.position = src->data, .screen = {-1, -1}},
         .scroll = {0, 0, {0, 0}, false},
         .state = calloc(TIC_CODE_SIZE, sizeof(CodeState)),
         .tickCounter = 0,

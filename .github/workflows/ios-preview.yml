@@ -55,7 +55,7 @@ jobs:
           plutil -lint "$bundle/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")" = org.tic80.zhpreview
           test "$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")" = tic80
-          xcrun lipo -verify_arch arm64 "$binary"
+          test "$(xcrun lipo -archs "$binary")" = arm64
           xcrun vtool -show-build "$binary" | tee out/artifacts/ios-build.txt
           grep -Eq 'platform[[:space:]]+IOS$' out/artifacts/ios-build.txt
           xcrun otool -L "$binary" | sed '1d' | tee -a out/artifacts/ios-build.txt

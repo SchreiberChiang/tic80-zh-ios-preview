@@ -1,0 +1,83 @@
+name: iPhone IPA
+
+on:
+  push:
+    branches: [ios-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tic80-ios-preview
+  cancel-in-progress: true
+
+jobs:
+  iphoneos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch iPhone build dependencies
+        run: |
+          git submodule update --init --jobs 4 -- \
+            vendor/argparse vendor/blip-buf vendor/giflib vendor/jsmn \
+            vendor/libpng vendor/lua vendor/sdl2 vendor/zip vendor/zlib
+
+      - name: Build unsigned arm64 app
+        shell: bash
+        run: |
+          xcodebuild -version
+          cmake -S . -B out/iphoneos -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DBUILD_SDL=ON -DBUILD_SOKOL=OFF \
+            -DBUILD_WITH_LUA=ON -DBUILD_WITH_ALL=OFF \
+            -DBUILD_EDITORS=ON -DBUILD_SURF=OFF -DBUILD_TOUCH_INPUT=ON
+          cmake --build out/iphoneos --config Release --target tic80 --parallel 4
+
+      - name: Verify and package IPA
+        shell: bash
+        run: |
+          app="$(find out/iphoneos/bin -type d -name tic80.app -print)"
+          test -n "$app" && test -d "$app"
+          mkdir -p out/ipa/Payload out/artifacts
+          cp -R "$app" out/ipa/Payload/TIC80.app
+          bundle="$PWD/out/ipa/Payload/TIC80.app"
+          binary="$bundle/tic80"
+          plutil -lint "$bundle/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")" = org.tic80.zhpreview
+          test "$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")" = tic80
+          xcrun lipo -verify_arch arm64 "$binary"
+          xcrun vtool -show-build "$binary" | tee out/artifacts/ios-build.txt
+          grep -Eq 'platform[[:space:]]+IOS$' out/artifacts/ios-build.txt
+          xcrun otool -L "$binary" | sed '1d' | tee -a out/artifacts/ios-build.txt
+          git rev-parse HEAD >> out/artifacts/ios-build.txt
+          test ! -e "$bundle/embedded.mobileprovision"
+          sips -z 120 120 build/linux/tic80.png --out "$bundle/AppIcon60x60@2x.png"
+          sips -z 180 180 build/linux/tic80.png --out "$bundle/AppIcon60x60@3x.png"
+          cp LICENSE THIRD_PARTY_LICENSES.md build/ios/ChillBitmap-OFL.txt "$bundle/"
+          (
+            cd out/ipa
+            zip -qr ../artifacts/TIC-80-zh-iPhone-arm64.ipa Payload
+          )
+          unzip -tq out/artifacts/TIC-80-zh-iPhone-arm64.ipa
+          (
+            cd out/artifacts
+            shasum -a 256 TIC-80-zh-iPhone-arm64.ipa > SHA256SUMS.txt
+          )
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic80-zh-iphone-arm64
+          path: out/artifacts/*
+          if-no-files-found: error
+          retention-days: 7

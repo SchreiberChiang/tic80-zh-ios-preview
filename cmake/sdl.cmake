@@ -234,7 +234,6 @@ if(BUILD_SDL)
         add_library(${TIC80_TARGET} SHARED ${TIC80_SRC})
 
     elseif(IOS)
-        enable_language(OBJC)
         add_executable(${TIC80_TARGET} MACOSX_BUNDLE ${TIC80_SRC} src/system/sdl/ios_window.m)
         target_link_libraries(${TIC80_TARGET} "-framework UIKit")
         set_target_properties(${TIC80_TARGET} PROPERTIES

@@ -234,12 +234,14 @@ if(BUILD_SDL)
         add_library(${TIC80_TARGET} SHARED ${TIC80_SRC})
 
     elseif(IOS)
-        add_executable(${TIC80_TARGET} MACOSX_BUNDLE ${TIC80_SRC})
+        enable_language(OBJC)
+        add_executable(${TIC80_TARGET} MACOSX_BUNDLE ${TIC80_SRC} src/system/sdl/ios_window.m)
+        target_link_libraries(${TIC80_TARGET} "-framework UIKit")
         set_target_properties(${TIC80_TARGET} PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/build/ios/Info.plist.in"
             MACOSX_BUNDLE_GUI_IDENTIFIER "org.tic80.zhpreview"
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-            MACOSX_BUNDLE_BUNDLE_VERSION "1"
+            MACOSX_BUNDLE_BUNDLE_VERSION "2"
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1")
     else()
         add_executable(${TIC80_TARGET} ${TIC80_SRC})

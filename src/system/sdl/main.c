@@ -75,6 +75,14 @@ extern void gotoMenu(Studio* studio);
 #define KBD_COLS 22
 #define KBD_ROWS 17
 
+#if defined(__TIC_IOS__)
+SDL_Rect iosWindowSafeArea(SDL_Window* window);
+
+#if defined(TOUCH_INPUT_SUPPORT)
+#include "ios_layout.h"
+#endif
+#endif
+
 #define LOCK_MUTEX(MUTEX) \
     SDL_LockMutex(MUTEX); \
     SCOPE(SDL_UnlockMutex(MUTEX))
@@ -397,6 +405,17 @@ static void updateTextureBytes(Texture texture, const void* data, s32 width, s32
 
 #if defined(TOUCH_INPUT_SUPPORT)
 
+static SDL_Rect touchBounds()
+{
+#if defined(__TIC_IOS__)
+    return iosWindowSafeArea(platform.window);
+#else
+    SDL_Rect bounds = {0};
+    SDL_GetWindowSize(platform.window, &bounds.w, &bounds.h);
+    return bounds;
+#endif
+}
+
 static void drawKeyboardLabels(tic_mem* tic, s32 shift)
 {
     typedef struct
@@ -480,10 +499,8 @@ static void updateGamepadParts()
 {
     s32 tileSize = TIC_SPRITESIZE;
     s32 offset = 0;
-    SDL_Rect rect;
-
+    const SDL_Rect rect = touchBounds();
     const s32 JoySize = 3;
-    SDL_GetWindowSize(platform.window, &rect.w, &rect.h);
 
     if(rect.w < rect.h)
     {
@@ -496,15 +513,17 @@ static void updateGamepadParts()
         offset = (rect.h - JoySize * tileSize) / 2;
     }
 
+    offset += rect.y;
+    const s32 right = rect.x + rect.w;
     platform.gamepad.touch.button.size = tileSize;
-    platform.gamepad.touch.button.axis = (SDL_Point){0, offset};
-    platform.gamepad.touch.button.a = (SDL_Point){rect.w - 2 * tileSize, 2 * tileSize + offset};
-    platform.gamepad.touch.button.b = (SDL_Point){rect.w - 1 * tileSize, 1 * tileSize + offset};
-    platform.gamepad.touch.button.x = (SDL_Point){rect.w - 3 * tileSize, 1 * tileSize + offset};
-    platform.gamepad.touch.button.y = (SDL_Point){rect.w - 2 * tileSize, 0 * tileSize + offset};
+    platform.gamepad.touch.button.axis = (SDL_Point){rect.x, offset};
+    platform.gamepad.touch.button.a = (SDL_Point){right - 2 * tileSize, 2 * tileSize + offset};
+    platform.gamepad.touch.button.b = (SDL_Point){right - tileSize, tileSize + offset};
+    platform.gamepad.touch.button.x = (SDL_Point){right - 3 * tileSize, tileSize + offset};
+    platform.gamepad.touch.button.y = (SDL_Point){right - 2 * tileSize, offset};
 
     platform.keyboard.touch.button.size = rect.w < rect.h ? tileSize : 0;
-    platform.keyboard.touch.button.pos = (SDL_Point){rect.w / 2 - tileSize, rect.h - 2 * tileSize};
+    platform.keyboard.touch.button.pos = (SDL_Point){rect.x + rect.w / 2 - tileSize, rect.y + rect.h - 2 * tileSize};
 }
 #endif
 
@@ -649,8 +668,24 @@ static void destroyGPU()
 #endif
 }
 
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+static IosLayout currentIOSLayout()
+{
+    const SDL_Rect bounds = touchBounds();
+    const tic_mem* tic = studio_mem(platform.studio);
+    const bool portrait = bounds.w < bounds.h;
+    const bool nativeKeyboard = SDL_IsScreenKeyboardShown(platform.window);
+    const bool showKeyboard = portrait && tic->input.keyboard && !tic->input.gamepad && !nativeKeyboard;
+    return iosLayout(bounds, showKeyboard, portrait && (tic->input.gamepad || nativeKeyboard),
+                     studio_config(platform.studio)->options.integerScale);
+}
+#endif
+
 static void calcTextureRect(SDL_Rect* rect)
 {
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+    *rect = currentIOSLayout().screen;
+#else
     bool integerScale = studio_config(platform.studio)->options.integerScale;
 
     s32 sw, sh, w, h;
@@ -682,6 +717,7 @@ static void calcTextureRect(SDL_Rect* rect)
         (sh - h) / 2,
 #endif
         w, h};
+#endif
 }
 
 static void processMouse()
@@ -824,22 +860,27 @@ static bool isGamepadVisible()
     return studio_mem(platform.studio)->input.gamepad;
 }
 
-static bool isKbdVisible()
+static SDL_Rect calcKeyboardRect()
 {
+#if defined(__TIC_IOS__)
+    return currentIOSLayout().keyboard;
+#else
     if(!studio_mem(platform.studio)->input.keyboard)
-        return false;
-
-    s32 w, h;
-    SDL_GetWindowSize(platform.window, &w, &h);
-
-    SDL_Rect rect;
-    calcTextureRect(&rect);
-
-    return h - rect.h - KBD_ROWS * w / KBD_COLS >= 0
+        return (SDL_Rect){0};
 #if defined(__TIC_ANDROID__)
-           && !SDL_IsTextInputActive()
+    if(SDL_IsTextInputActive())
+        return (SDL_Rect){0};
 #endif
-        ;
+
+    const SDL_Rect bounds = touchBounds();
+    const s32 height = KBD_ROWS * bounds.w / KBD_COLS;
+    SDL_Rect screen;
+    calcTextureRect(&screen);
+    if(bounds.h - screen.h < height)
+        return (SDL_Rect){0};
+
+    return (SDL_Rect){0, bounds.h - height, bounds.w, height};
+#endif
 }
 
 static const tic_key KbdLayout[] =
@@ -847,35 +888,26 @@ static const tic_key KbdLayout[] =
 #include "../kbdlayout.inl"
 };
 
-static void processTouchKeyboardButton(SDL_Point pt)
+static void processTouchKeyboardButton(SDL_Point point, const SDL_Rect* keyboard)
 {
-    enum
+    if(SDL_PointInRect(&point, keyboard))
     {
-        Cols = KBD_COLS,
-        Rows = KBD_ROWS
-    };
-
-    s32 w, h;
-    SDL_GetWindowSize(platform.window, &w, &h);
-
-    SDL_Rect kbd = {0, h - Rows * w / Cols, w, Rows * w / Cols};
-
-    if(SDL_PointInRect(&pt, &kbd))
-    {
-        tic_point pos = {(pt.x - kbd.x) * Cols / w, (pt.y - kbd.y) * Cols / w};
-        platform.keyboard.touch.state[KbdLayout[pos.x + pos.y * Cols]] = true;
+        const s32 col = (point.x - keyboard->x) * KBD_COLS / keyboard->w;
+        const s32 row = (point.y - keyboard->y) * KBD_ROWS / keyboard->h;
+        platform.keyboard.touch.state[KbdLayout[col + row * KBD_COLS]] = true;
         platform.keyboard.touch.useText = true;
     }
 }
 
 static void processTouchKeyboard()
 {
-    if(!isKbdVisible()) return;
+    const SDL_Rect keyboard = calcKeyboardRect();
+    if(!keyboard.h) return;
 
     {
         SDL_Point pt;
         if(SDL_GetMouseState(&pt.x, &pt.y) & SDL_BUTTON_LMASK)
-            processTouchKeyboardButton(pt);
+            processTouchKeyboardButton(pt, &keyboard);
     }
 
     s32 w, h;
@@ -894,7 +926,7 @@ static void processTouchKeyboard()
             if(finger && finger->pressure > 0.0f)
             {
                 SDL_Point pt = {finger->x * w, finger->y * h};
-                processTouchKeyboardButton(pt);
+                processTouchKeyboardButton(pt, &keyboard);
             }
         }
     }
@@ -1411,6 +1443,9 @@ static void pollEvents()
         }
     }
 
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+    updateGamepadParts();
+#endif
     processMouse();
 
 #if defined(TOUCH_INPUT_SUPPORT)
@@ -1443,14 +1478,10 @@ bool tic_sys_keyboard_text(char* text)
 
 static void renderKeyboard()
 {
-    if(!isKbdVisible()) return;
+    const SDL_Rect dst = calcKeyboardRect();
+    if(!dst.h) return;
 
-    SDL_Rect rect;
-    SDL_GetWindowSize(platform.window, &rect.w, &rect.h);
-
-    SDL_Rect src = {TIC80_OFFSET_LEFT, TIC80_OFFSET_TOP, KBD_COLS * TIC_SPRITESIZE, KBD_ROWS * TIC_SPRITESIZE};
-    SDL_Rect dst = {0, rect.h - src.h * rect.w / src.w, rect.w, src.h * rect.w / src.w};
-
+    const SDL_Rect src = {TIC80_OFFSET_LEFT, TIC80_OFFSET_TOP, KBD_COLS * TIC_SPRITESIZE, KBD_ROWS * TIC_SPRITESIZE};
     renderCopy(platform.screen.renderer, platform.keyboard.touch.texture.up, src, dst);
 
     const tic80_input* input = &studio_mem(platform.studio)->ram->input;
@@ -1479,12 +1510,16 @@ static void renderKeyboard()
                             TIC_SPRITESIZE,
                         };
 
+                    const s32 col = k % Cols;
+                    const s32 row = k / Cols;
+                    const s32 x = (col * dst.w + Cols - 1) / Cols;
+                    const s32 y = (row * dst.h + Rows - 1) / Rows;
                     SDL_Rect dst2 =
                         {
-                            (src2.x - TIC80_OFFSET_LEFT) * rect.w / src.w,
-                            (src2.y - TIC80_OFFSET_TOP) * rect.w / src.w + dst.y,
-                            TIC_SPRITESIZE * rect.w / src.w,
-                            TIC_SPRITESIZE * rect.w / src.w,
+                            dst.x + x,
+                            dst.y + y,
+                            ((col + 1) * dst.w + Cols - 1) / Cols - x,
+                            ((row + 1) * dst.h + Rows - 1) / Rows - y,
                         };
 
                     renderCopy(platform.screen.renderer, platform.keyboard.touch.texture.down, src2, dst2);
@@ -2112,6 +2147,13 @@ static void gpuTick()
         studio_tick(platform.studio, platform.input);
     }
 
+#if defined(__TIC_IOS__)
+    int pointsW, pointsH, pixelsW, pixelsH;
+    SDL_GetWindowSize(platform.window, &pointsW, &pointsH);
+    if(pointsW > 0 && pointsH > 0 && SDL_GetRendererOutputSize(platform.screen.renderer.sdl, &pixelsW, &pixelsH) == 0)
+        SDL_RenderSetScale(platform.screen.renderer.sdl, (float)pixelsW / pointsW, (float)pixelsH / pointsH);
+#endif
+
     SDL_Rect rect;
     calcTextureRect(&rect);
 
@@ -2161,6 +2203,11 @@ static void gpuTick()
 #endif
 
     {
+#if defined(__TIC_IOS__)
+        if(rect.w > 0 && rect.h > 0)
+            renderCopy(platform.screen.renderer, platform.screen.texture,
+                       (SDL_Rect){0, 0, TIC80_FULLWIDTH, TIC80_FULLHEIGHT}, rect);
+#else
         s32 w, h;
         SDL_GetWindowSize(platform.window, &w, &h);
 
@@ -2188,6 +2235,7 @@ static void gpuTick()
 
         for(s32 i = 0; i < COUNT_OF(Src); ++i)
             renderCopy(platform.screen.renderer, platform.screen.texture, Src[i], Dst[i]);
+#endif
     }
 
 #if defined(TOUCH_INPUT_SUPPORT)
@@ -2291,6 +2339,10 @@ static s32 start(s32 argc, char** argv, const char* folder)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
 #endif
 
+#if defined(__TIC_IOS__)
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+#endif
+
     int result = SDL_Init(SDL_INIT_VIDEO);
     if(result != 0)
     {
@@ -2331,8 +2383,11 @@ static s32 start(s32 argc, char** argv, const char* folder)
                 const s32 Height = TIC80_FULLHEIGHT * studio_config(platform.studio)->uiScale;
 
                 s32 flags = SDL_WINDOW_SHOWN
-#if !defined(__EMSCRIPTEN__) && !defined(__MACOSX__) && !defined(__TIC_IOS__)
+#if !defined(__EMSCRIPTEN__) && !defined(__MACOSX__)
                             | SDL_WINDOW_ALLOW_HIGHDPI
+#endif
+#if defined(__TIC_IOS__)
+                            | SDL_WINDOW_BORDERLESS
 #endif
                             | SDL_WINDOW_RESIZABLE;
 
@@ -2350,6 +2405,9 @@ static s32 start(s32 argc, char** argv, const char* folder)
 #endif
                 setWindowIcon();
                 initGPU();
+#if defined(__TIC_IOS__)
+                SDL_SetRenderDrawColor(platform.screen.renderer.sdl, 24, 26, 38, 255);
+#endif
 
 #if defined(TOUCH_INPUT_SUPPORT) && defined(__TIC_ANDROID__)
                 // The SDLActivity from SDL v2.32 starts with text input active.

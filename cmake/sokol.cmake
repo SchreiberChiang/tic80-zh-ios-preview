@@ -106,7 +106,25 @@ if(BUILD_SOKOL)
     if(WIN32)
 
         configure_file("${PROJECT_SOURCE_DIR}/build/windows/tic80.rc.in" "${PROJECT_SOURCE_DIR}/build/windows/tic80.rc")
-        set(TIC80_SRC ${TIC80_SRC} "${PROJECT_SOURCE_DIR}/build/windows/tic80.rc")
+        file(GLOB NOTICE_LICENSES "${PROJECT_SOURCE_DIR}/LICENSES/*.txt")
+        set(NOTICE_FILES
+            "${PROJECT_SOURCE_DIR}/LICENSE"
+            "${PROJECT_SOURCE_DIR}/THIRD_PARTY_LICENSES.md"
+            "${PROJECT_SOURCE_DIR}/build/ios/ChillBitmap-OFL.txt"
+            ${NOTICE_LICENSES})
+        set(TIC80_NOTICES "TIC-80 and bundled components\n")
+        foreach(NOTICE IN LISTS NOTICE_FILES)
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NOTICE}")
+            get_filename_component(NOTICE_NAME "${NOTICE}" NAME)
+            file(READ "${NOTICE}" NOTICE_TEXT)
+            string(APPEND TIC80_NOTICES "\n===== ${NOTICE_NAME} =====\n${NOTICE_TEXT}\n")
+        endforeach()
+
+        configure_file("${PROJECT_SOURCE_DIR}/build/windows/notices.txt.in" "${CMAKE_CURRENT_BINARY_DIR}/tic80-notices.txt" @ONLY)
+        configure_file("${PROJECT_SOURCE_DIR}/build/windows/portable.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/tic80-portable.rc" @ONLY)
+        set(TIC80_SRC ${TIC80_SRC}
+            "${PROJECT_SOURCE_DIR}/build/windows/tic80.rc"
+            "${CMAKE_CURRENT_BINARY_DIR}/tic80-portable.rc")
 
     endif()
 

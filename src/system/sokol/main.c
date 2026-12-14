@@ -1508,6 +1508,36 @@ static bool run_cli(void)
 
 // A command-line run keeps the console it was given, and so does a terminal
 // launch; only a GUI launch that owns its console loses it.
+static bool win32_write_notices(const char* folder)
+{
+    HRSRC resource = FindResourceW(NULL, MAKEINTRESOURCEW(200), MAKEINTRESOURCEW(10));
+    if(!resource)
+        return false;
+
+    const DWORD size = SizeofResource(NULL, resource);
+    const void* data = LockResource(LoadResource(NULL, resource));
+    if(!size || !data)
+        return false;
+
+    char path[TICNAME_MAX];
+    const int length = snprintf(path, sizeof path, "%sTHIRD-PARTY-NOTICES.txt", folder);
+    wchar_t wide[TICNAME_MAX];
+    if(length < 0 || (size_t)length >= sizeof path ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, COUNT_OF(wide)))
+        return false;
+
+    HANDLE file = CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if(file == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_EXISTS;
+
+    DWORD written = 0;
+    const bool ok = WriteFile(file, data, size, &written, NULL) && written == size;
+    CloseHandle(file);
+    if(!ok)
+        DeleteFileW(wide);
+    return ok;
+}
+
 static bool command_requested(s32 argc, char** argv)
 {
     for(s32 i = 1; i < argc; i++)
@@ -1591,6 +1621,12 @@ int main(int argc, char* argv[])
         return 1;
     }
 #endif
+    if(!cli && !win32_write_notices(platform.appFolder))
+    {
+        MessageBoxW(NULL, L"请把 TIC-80.exe 放到可写文件夹，再双击运行。程序需要在旁边创建 data 文件夹。",
+                    L"TIC-80", MB_OK | MB_ICONERROR);
+        return 1;
+    }
     win32_console_detach_if_gui(cli || command);
 #endif
 

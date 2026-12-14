@@ -32,6 +32,7 @@ struct Code
     tic_mem* tic;
 
     char* src;
+    s32 mobileViewportWidth, mobileViewportHeight; // Zero uses the original editor dimensions.
 
     struct
     {

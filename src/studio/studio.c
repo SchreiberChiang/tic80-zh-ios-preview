@@ -1225,6 +1225,26 @@ s32 getStudioEditorTop(Studio* studio)
 #endif
 }
 
+#if defined(BUILD_EDITORS)
+bool studioCanUseMobileCodeView(const Studio* studio)
+{
+    return studio->mode == TIC_CODE_MODE &&
+           studio->code->mode == TEXT_EDIT_MODE &&
+           !studio->menubar.autohide && studio->menubar.open < 0 &&
+           !studio->menubar.keyboard && !studio->menubar.pending;
+}
+
+void studioSetMobileCodeViewport(Studio* studio, s32 width, s32 height)
+{
+    Code* code=studio->code;
+    if(code->mobileViewportWidth==width && code->mobileViewportHeight==height) return;
+    code->mobileViewportWidth=width;
+    code->mobileViewportHeight=height;
+    if(studio->mode==TIC_CODE_MODE)
+        code->update(code);
+}
+#endif
+
 void setStudioMode(Studio* studio, EditorMode mode)
 {
     if(mode != studio->mode)

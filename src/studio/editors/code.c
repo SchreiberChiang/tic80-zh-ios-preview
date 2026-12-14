@@ -38,7 +38,8 @@
 
 static s32 getCodeHeight(const Code* code)
 {
-    return TIC80_HEIGHT - getStudioEditorTop(code->studio) - (code->showStatusbar ? STUDIO_TEXT_HEIGHT : 0);
+    const s32 height = TIC80_HEIGHT - getStudioEditorTop(code->studio) - (code->showStatusbar ? STUDIO_TEXT_HEIGHT : 0);
+    return code->mobileViewportHeight > 0 ? MIN(height, code->mobileViewportHeight) : height;
 }
 
 static s32 getCodeTextHeight(const Code* code)
@@ -166,7 +167,8 @@ static void getWidths(Code* code, s32* gutterWidthOut, s32* codeWidthOut)
         gutterWidth = code->lineNumbers
                           ? MAX(1 + charCount * TIC_ALTFONT_WIDTH, MIN_GUTTER_WIDTH)
                           : MIN_GUTTER_WIDTH;
-    int codeWidth = TIC80_WIDTH - gutterWidth;
+    const s32 viewWidth = code->mobileViewportWidth > 0 ? MIN(TIC80_WIDTH, code->mobileViewportWidth) : TIC80_WIDTH;
+    int codeWidth = MAX(1, viewWidth - gutterWidth);
 
     if(gutterWidthOut) *gutterWidthOut = gutterWidth;
     if(codeWidthOut) *codeWidthOut = codeWidth;

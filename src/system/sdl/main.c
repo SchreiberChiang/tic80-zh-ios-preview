@@ -82,6 +82,7 @@ SDL_Rect iosWindowSafeArea(SDL_Window* window);
 #include "studio/studio.h"
 #include "ios_layout.h"
 #include "ios_editor_keys.h"
+#include "ios_code_view.h"
 #endif
 #endif
 
@@ -681,6 +682,13 @@ static struct {
     EditorMode mode;
 } iosEditor;
 
+static struct {
+    bool active, dragging, releasedTap, suppress;
+    SDL_TouchID touch;
+    SDL_FingerID finger;
+    SDL_Point start, point;
+} iosCodeTouch;
+
 static bool iosUsesEditorKeys(void)
 {
     const SDL_Rect bounds = touchBounds();
@@ -701,6 +709,16 @@ static SDL_Rect iosNewEditorKeyboard(void)
     const int w = safe.w - 16;
     const int h = SDL_min(260, safe.h / 2);
     return (SDL_Rect){safe.x+8,safe.y+safe.h-54-h,w,h};
+}
+
+static IosCodeView iosCurrentCodeView(void)
+{
+    if(!iosUsesEditorKeys() || !studioCanUseMobileCodeView(platform.studio))
+        return (IosCodeView){0};
+    SDL_Rect safe=touchBounds();
+    safe.h -= iosEditor.hidden ? 52 : iosNewEditorKeyboard().h+58;
+    const int status=studio_config(platform.studio)->options.codeStatusbar ? STUDIO_TEXT_HEIGHT : 0;
+    return iosMakeCodeView(safe,getStudioEditorTop(platform.studio),status);
 }
 
 static IosLayout currentIOSLayout()
@@ -775,6 +793,43 @@ static void processMouse()
     {
         input->mouse.x = input->mouse.y = (u8)-1;
         return; // This finger belongs to the keyboard, not the canvas.
+    }
+    const IosCodeView view=iosCurrentCodeView();
+    if(iosCodeTouch.active || iosCodeTouch.suppress || iosCodeTouch.releasedTap)
+    {
+        input->mouse.x=input->mouse.y=(u8)-1;
+        if(view.body.dst.w && (iosCodeTouch.dragging || iosCodeTouch.releasedTap))
+        {
+            const SDL_Rect b=view.body.dst;
+            const SDL_Point clamped={
+                SDL_max(b.x,SDL_min(iosCodeTouch.point.x,b.x+b.w-1)),
+                SDL_max(b.y,SDL_min(iosCodeTouch.point.y,b.y+b.h-1))
+            };
+            SDL_Point hit;
+            if(iosCodeMapPoint(&view.body,clamped,&hit))
+            {
+                input->mouse.x=(u8)hit.x;input->mouse.y=(u8)hit.y;
+                input->mouse.right=iosCodeTouch.active && iosCodeTouch.dragging;
+                input->mouse.left=iosCodeTouch.releasedTap;
+            }
+        }
+        return;
+    }
+    if(view.body.dst.w && !SDL_GetRelativeMouseMode())
+    {
+        SDL_Point hit;
+        const SDL_Point point={pt.x,pt.y};
+        input->mouse.x=input->mouse.y=(u8)-1;
+        if(iosCodeMapPoint(&view.menu,point,&hit) ||
+           iosCodeMapPoint(&view.body,point,&hit) ||
+           iosCodeMapPoint(&view.status,point,&hit))
+        {
+            input->mouse.x=(u8)hit.x;input->mouse.y=(u8)hit.y;
+            input->mouse.left=(mb&SDL_BUTTON_LMASK)!=0;
+            input->mouse.middle=(mb&SDL_BUTTON_MMASK)!=0;
+            input->mouse.right=(mb&SDL_BUTTON_RMASK)!=0;
+        }
+        return;
     }
 #endif
     if(SDL_GetRelativeMouseMode())
@@ -1252,6 +1307,34 @@ static int iosEditorHit(SDL_Point point, bool* strip)
     return tic_key_unknown;
 }
 
+static bool iosCodeFinger(const SDL_TouchFingerEvent* e)
+{
+    const IosCodeView view=iosCurrentCodeView();
+    int w,h;
+    SDL_GetWindowSize(platform.window,&w,&h);
+    const SDL_Point pt={(int)(e->x*w),(int)(e->y*h)};
+    if(e->type==SDL_FINGERDOWN)
+    {
+        if(!view.body.dst.w || !SDL_PointInRect(&pt,&view.body.dst)) return false;
+        if(iosEditor.active || iosCodeTouch.active) return true;
+        iosCodeTouch.active=true; iosCodeTouch.dragging=false; iosCodeTouch.suppress=true;
+        iosCodeTouch.touch=e->touchId; iosCodeTouch.finger=e->fingerId;
+        iosCodeTouch.start=iosCodeTouch.point=pt;
+        return true;
+    }
+    if(!iosCodeTouch.active || iosCodeTouch.touch!=e->touchId || iosCodeTouch.finger!=e->fingerId)
+        return false;
+    iosCodeTouch.suppress=true;iosCodeTouch.point=pt;
+    const int dx=pt.x-iosCodeTouch.start.x,dy=pt.y-iosCodeTouch.start.y;
+    if(dx*dx+dy*dy>=64) iosCodeTouch.dragging=true;
+    if(e->type==SDL_FINGERUP)
+    {
+        iosCodeTouch.releasedTap=!iosCodeTouch.dragging && SDL_PointInRect(&pt,&view.body.dst);
+        iosCodeTouch.active=false; iosCodeTouch.dragging=false;
+    }
+    return true;
+}
+
 static void iosEditorFinger(const SDL_TouchFingerEvent* e)
 {
     if(!iosUsesEditorKeys()) return;
@@ -1367,6 +1450,7 @@ static void resetKeyboardStateOnFocusLoss()
 #if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
     iosEditor.active=false;
     iosEditor.modifier=tic_key_unknown;
+    ZEROMEM(iosCodeTouch);
 #endif
 }
 
@@ -1444,7 +1528,8 @@ static void pollEvents()
             case SDL_FINGERDOWN:
             case SDL_FINGERMOTION:
             case SDL_FINGERUP:
-                iosEditorFinger(&event.tfinger);
+                if(!iosCodeFinger(&event.tfinger))
+                    iosEditorFinger(&event.tfinger);
                 break;
             case SDL_APP_WILLENTERBACKGROUND:
                 resetKeyboardStateOnFocusLoss();
@@ -1532,6 +1617,7 @@ static void pollEvents()
 #if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
                         iosEditor.active=false;
                         iosEditor.modifier=tic_key_unknown;
+                        ZEROMEM(iosCodeTouch);
 #endif
                         platform.screen.force_redraw = true;
 
@@ -2348,6 +2434,10 @@ static void gpuTick()
         return;
     }
 
+#if defined(__TIC_IOS__) && defined(TOUCH_INPUT_SUPPORT)
+    const IosCodeView resize=iosCurrentCodeView();
+    studioSetMobileCodeViewport(platform.studio,resize.body.src.w,resize.body.src.h);
+#endif
     LOCK_MUTEX(platform.audio.mutex)
     {
         studio_tick(platform.studio, platform.input);
@@ -2410,6 +2500,17 @@ static void gpuTick()
 
     {
 #if defined(__TIC_IOS__)
+#if defined(TOUCH_INPUT_SUPPORT)
+        const IosCodeView view=iosCurrentCodeView();
+        if(view.body.dst.w)
+        {
+            const IosCodeLayer layers[]={view.menu,view.body,view.status};
+            for(int i=0;i<3;i++)
+                if(layers[i].dst.w>0)
+                    renderCopy(platform.screen.renderer,platform.screen.texture,layers[i].src,layers[i].dst);
+        }
+        else
+#endif
         if(rect.w > 0 && rect.h > 0)
             renderCopy(platform.screen.renderer, platform.screen.texture,
                        (SDL_Rect){0, 0, TIC80_FULLWIDTH, TIC80_FULLHEIGHT}, rect);

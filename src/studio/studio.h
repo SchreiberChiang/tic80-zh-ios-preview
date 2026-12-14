@@ -286,6 +286,10 @@ EditorMode getStudioMode(Studio* studio);
 
 // Where CODE and MAP content starts: 0 with autohide, 7 otherwise.
 s32 getStudioEditorTop(Studio* studio);
+#if defined(BUILD_EDITORS)
+bool studioCanUseMobileCodeView(const Studio* studio);
+void studioSetMobileCodeViewport(Studio* studio, s32 width, s32 height);
+#endif
 void exitStudio(Studio* studio);
 
 void setStudioViMode(Studio* studio, ViMode mode);
